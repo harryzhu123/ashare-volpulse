@@ -1,0 +1,310 @@
+[
+  {
+    "code": "588000",
+    "start_close": 0.894,
+    "end_close": 1.282,
+    "days": 725,
+    "direct_days": 99,
+    "hold_gross_pct": 43.400447427293074,
+    "hold_net_pct": 43.360447427293074,
+    "excess_pp": 38.93102289351969,
+    "cash_pct": 0.0,
+    "t_daily_dd_pct": -4.19188314282577,
+    "hold_daily_dd_pct": -48.17287825159037,
+    "t_cagr_pct": 22.158056881119027,
+    "hold_cagr_pct": 12.756897017744917,
+    "slip_breakeven": 0.0005385650384205291,
+    "engine": {
+      "mode": "independent",
+      "force_final": true,
+      "asset_start": "2023-12-29",
+      "asset_end": "2026-12-28",
+      "n_trades": 822,
+      "n_fwd": 454,
+      "n_rev": 368,
+      "unclosed": 0,
+      "weight": 0.3,
+      "mean_net_pct": 0.24690423335022893,
+      "win_pct": 43.43065693430657,
+      "realized_return_pct": 82.29147032081276,
+      "realized_drawdown_pct": -4.043627420716467
+    },
+    "groups": {
+      "FWD": {
+        "n": 454,
+        "contribution_pp": 40.501563582429
+      },
+      "REV": {
+        "n": 368,
+        "contribution_pp": 41.78990673838368
+      },
+      "intraday": {
+        "n": 498,
+        "contribution_pp": -21.189854924373837
+      },
+      "overnight": {
+        "n": 324,
+        "contribution_pp": 103.48132524518651
+      }
+    },
+    "lots": {
+      "cash_start": 100000.0,
+      "base_shares_per_side": 55900,
+      "min_cash": 70005.44528000001,
+      "max_minute_participation_pct": 17.29607250755287,
+      "min_sellable": 3400,
+      "t_profit": 82131.82243999997,
+      "t_pct": 82.13182243999997,
+      "hold_shares": 111800,
+      "hold_profit": 43338.420320000005,
+      "hold_pct": 43.338420320000004,
+      "excess_pp": 38.79340211999997
+    },
+    "fixed": {
+      "cash_start": 40000.0,
+      "base_shares_per_side": 3000,
+      "min_cash": 37244.53359999998,
+      "max_minute_participation_pct": 1.1329305135951662,
+      "min_sellable": 0,
+      "t_profit": 7236.562799999995,
+      "t_pct": 18.09140699999999,
+      "hold_shares": 44700,
+      "hold_profit": 17327.61528,
+      "hold_pct": 43.3190382,
+      "excess_pp": -25.227631200000015
+    },
+    "sensitivity": [
+      {
+        "code": "588000",
+        "slip": 0,
+        "t_pct": 82.29147032081276,
+        "hold_pct": 43.360447427293074,
+        "excess_pp": 38.93102289351969
+      },
+      {
+        "code": "588000",
+        "slip": 0.00025,
+        "t_pct": 62.99354773787973,
+        "hold_pct": 43.30451901565996,
+        "excess_pp": 19.689028722219764
+      },
+      {
+        "code": "588000",
+        "slip": 0.0005,
+        "t_pct": 45.73482018942332,
+        "hold_pct": 43.24859060402685,
+        "excess_pp": 2.4862295853964653
+      },
+      {
+        "code": "588000",
+        "slip": 0.001,
+        "t_pct": 16.49725493934582,
+        "hold_pct": 43.136733780760636,
+        "excess_pp": -26.63947884141482
+      }
+    ],
+    "yearly": [
+      {
+        "code": "588000",
+        "start": "2023-12-29",
+        "end": "2023-12-29",
+        "t_pct": -0.2584504099999996,
+        "hold_pct": 0.29557046999999503,
+        "excess_pp": -0.5540208799999946
+      },
+      {
+        "code": "588000",
+        "start": "2024-01-02",
+        "end": "2024-12-31",
+        "t_pct": 35.37286437300076,
+        "hold_pct": 16.506022910505113,
+        "excess_pp": 18.866841462495643
+      },
+      {
+        "code": "588000",
+        "start": "2025-01-02",
+        "end": "2025-12-31",
+        "t_pct": 6.3786610494742435,
+        "hold_pct": 35.61027199878013,
+        "excess_pp": -29.231610949305885
+      },
+      {
+        "code": "588000",
+        "start": "2026-01-05",
+        "end": "2026-12-28",
+        "t_pct": 26.91241218679361,
+        "hold_pct": -9.529575000020774,
+        "excess_pp": 36.44198718681439
+      }
+    ],
+    "proxy_engine": {
+      "mode": "independent",
+      "force_final": true,
+      "asset_start": "2023-12-29",
+      "asset_end": "2026-12-28",
+      "n_trades": 823,
+      "n_fwd": 455,
+      "n_rev": 368,
+      "unclosed": 0,
+      "weight": 0.3,
+      "mean_net_pct": 0.23724524735285815,
+      "win_pct": 43.256379100850545,
+      "realized_return_pct": 78.16055902621422,
+      "realized_drawdown_pct": -4.043627420716467
+    }
+  },
+  {
+    "code": "159915",
+    "start_close": 1.833,
+    "end_close": 2.214,
+    "days": 725,
+    "direct_days": 96,
+    "hold_gross_pct": 20.78559738134207,
+    "hold_net_pct": 20.74559738134207,
+    "excess_pp": 11.784931436620477,
+    "cash_pct": 0.0,
+    "t_daily_dd_pct": -4.5173386484024025,
+    "hold_daily_dd_pct": -49.97420729935078,
+    "t_cagr_pct": 9.84289661628155,
+    "hold_cagr_pct": 6.485490284895112,
+    "slip_breakeven": 0.00042844211079227543,
+    "engine": {
+      "mode": "independent",
+      "force_final": true,
+      "asset_start": "2023-12-29",
+      "asset_end": "2026-12-28",
+      "n_trades": 834,
+      "n_fwd": 470,
+      "n_rev": 364,
+      "unclosed": 0,
+      "weight": 0.3,
+      "mean_net_pct": 0.11448084493961097,
+      "win_pct": 42.20623501199041,
+      "realized_return_pct": 32.53052881796255,
+      "realized_drawdown_pct": -4.393910956377322
+    },
+    "groups": {
+      "FWD": {
+        "n": 470,
+        "contribution_pp": 17.45459372710621
+      },
+      "REV": {
+        "n": 364,
+        "contribution_pp": 15.075935090856419
+      },
+      "intraday": {
+        "n": 505,
+        "contribution_pp": -17.826275762807825
+      },
+      "overnight": {
+        "n": 329,
+        "contribution_pp": 50.35680458077045
+      }
+    },
+    "lots": {
+      "cash_start": 100000.0,
+      "base_shares_per_side": 27200,
+      "min_cash": 70082.83792,
+      "max_minute_participation_pct": 26.500732064421666,
+      "min_sellable": 5900,
+      "t_profit": 32384.351120000032,
+      "t_pct": 32.38435112000003,
+      "hold_shares": 54500,
+      "hold_profit": 20724.5406,
+      "hold_pct": 20.7245406,
+      "excess_pp": 11.65981052000003
+    },
+    "fixed": {
+      "cash_start": 40000.0,
+      "base_shares_per_side": 3000,
+      "min_cash": 30625.121200000074,
+      "max_minute_participation_pct": 4.392386530014641,
+      "min_sellable": 0,
+      "t_profit": 6832.779600000004,
+      "t_pct": 17.081949000000012,
+      "hold_shares": 21800,
+      "hold_profit": 8289.81624,
+      "hold_pct": 20.7245406,
+      "excess_pp": -3.6425915999999896
+    },
+    "sensitivity": [
+      {
+        "code": "159915",
+        "slip": 0,
+        "t_pct": 32.53052881796255,
+        "hold_pct": 20.74559738134207,
+        "excess_pp": 11.784931436620477
+      },
+      {
+        "code": "159915",
+        "slip": 0.00025,
+        "t_pct": 25.492816583847944,
+        "hold_pct": 20.71831969448991,
+        "excess_pp": 4.774496889358032
+      },
+      {
+        "code": "159915",
+        "slip": 0.0005,
+        "t_pct": 18.82814544807241,
+        "hold_pct": 20.69104200763776,
+        "excess_pp": -1.8628965595653497
+      },
+      {
+        "code": "159915",
+        "slip": 0.001,
+        "t_pct": 6.540019148766207,
+        "hold_pct": 20.636486633933448,
+        "excess_pp": -14.096467485167242
+      }
+    ],
+    "yearly": [
+      {
+        "code": "159915",
+        "start": "2023-12-29",
+        "end": "2023-12-29",
+        "t_pct": -0.317055470000005,
+        "hold_pct": 0.45099835999999893,
+        "excess_pp": -0.7680538300000039
+      },
+      {
+        "code": "159915",
+        "start": "2024-01-02",
+        "end": "2024-12-31",
+        "t_pct": 15.164302169515786,
+        "hold_pct": 14.120712986012762,
+        "excess_pp": 1.0435891835030242
+      },
+      {
+        "code": "159915",
+        "start": "2025-01-02",
+        "end": "2025-12-31",
+        "t_pct": 5.770233188219853,
+        "hold_pct": 51.58792780936812,
+        "excess_pp": -45.81769462114826
+      },
+      {
+        "code": "159915",
+        "start": "2026-01-05",
+        "end": "2026-12-28",
+        "t_pct": 9.14748437953845,
+        "hold_pct": -30.515497163377425,
+        "excess_pp": 39.66298154291587
+      }
+    ],
+    "proxy_engine": {
+      "mode": "independent",
+      "force_final": true,
+      "asset_start": "2023-12-29",
+      "asset_end": "2026-12-28",
+      "n_trades": 834,
+      "n_fwd": 470,
+      "n_rev": 364,
+      "unclosed": 0,
+      "weight": 0.3,
+      "mean_net_pct": 0.11519506770513385,
+      "win_pct": 42.326139088729015,
+      "realized_return_pct": 32.768645409999664,
+      "realized_drawdown_pct": -4.393910956377322
+    }
+  }
+]

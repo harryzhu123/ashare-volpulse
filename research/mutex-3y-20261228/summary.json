@@ -1,0 +1,202 @@
+[
+  {
+    "code": "588000",
+    "days": 725,
+    "direct_days": 99,
+    "start_close": 0.894,
+    "end_close": 1.282,
+    "cash_pct": 0,
+    "hold_net_pct": 43.360447427293074,
+    "original": {
+      "eval_start": "2023-12-29",
+      "eval_end": "2026-12-28",
+      "eval_days": 725,
+      "cum_simple_pct": 150.65,
+      "profit_wan_per_10w": 15.06,
+      "ann_simple_pct": 50.29,
+      "max_dd_simple_pct": -11.7,
+      "n_trades": 544,
+      "trades_per_year": 181.6,
+      "days_per_trade": 1.3,
+      "avg_trade_pct": 0.2769,
+      "win_rate_pct": 43.6,
+      "profit_factor": 1.7,
+      "overnight_rate_pct": 43.0,
+      "ex_top5_simple_pct": 93.83,
+      "n_fwd": 282,
+      "n_rev": 262,
+      "fwd_simple_pct": 66.52,
+      "rev_simple_pct": 84.13,
+      "whole_account_20w": {
+        "final_wan": 39.4,
+        "return_pct_of_20w": 97.02,
+        "max_dd_pct_of_peak": -20.28,
+        "base_50_only_final_wan": 24.34,
+        "base_50_only_ret_pct": 21.7,
+        "underlying_pct": 43.4
+      }
+    },
+    "raw_simple_pct": 150.64772234186128,
+    "raw_excess_pp": 107.2872749145682,
+    "raw_30_pct": 55.993107958804146,
+    "delayed": 0,
+    "volume_checked_simple_pct": 150.64772234186128,
+    "volume_checked_excess_pp": 107.2872749145682,
+    "fixed_lots": {
+      "base_shares": 111800,
+      "capped": 136,
+      "minimum_cash": 123.96555999999418,
+      "max_volume_pct": 42.220543806646525,
+      "profit": 144082.3136000001,
+      "return_pct": 144.0823136000001,
+      "hold_profit": 43338.420320000005,
+      "excess_pp": 100.74389328000011
+    },
+    "dynamic_lots": {
+      "base_shares": 111800,
+      "capped": 0,
+      "minimum_cash": 70028.21608,
+      "max_volume_pct": 16.389728096676738,
+      "profit": 55828.98655999976,
+      "return_pct": 55.82898655999975,
+      "hold_profit": 43338.420320000005,
+      "excess_pp": 12.490566239999751
+    },
+    "uniform_30": {
+      "legacy": {
+        "trades": 544,
+        "win_pct": 43.56617647058823,
+        "t_pct": 55.993107958804586,
+        "excess_pp": 12.632660531511513,
+        "cagr_pct": 15.976091971042706,
+        "max_dd_pct": -4.140630360120823,
+        "intraday_n": 310,
+        "intraday_pp": -29.209980194598177,
+        "overnight_pp": 85.20308815340276
+      },
+      "mutex": {
+        "trades": 553,
+        "win_pct": 45.750452079566,
+        "t_pct": 66.09770926746148,
+        "excess_pp": 22.737261840168404,
+        "cagr_pct": 18.42804161880871,
+        "max_dd_pct": -3.738497744993663,
+        "intraday_n": 353,
+        "intraday_pp": -4.4163689865628895,
+        "overnight_pp": 70.51407825402437
+      },
+      "independent": {
+        "trades": 822,
+        "win_pct": 43.43065693430657,
+        "t_pct": 82.29147032081276,
+        "excess_pp": 38.93102289351969,
+        "cagr_pct": 22.158056881119027,
+        "max_dd_pct": -4.19188314282577,
+        "intraday_n": 498,
+        "intraday_pp": -21.189854924373837,
+        "overnight_pp": 103.48132524518661
+      }
+    },
+    "all_proxy_30_pct": 53.15518809657513
+  },
+  {
+    "code": "159915",
+    "days": 725,
+    "direct_days": 96,
+    "start_close": 1.833,
+    "end_close": 2.214,
+    "cash_pct": 0,
+    "hold_net_pct": 20.74559738134207,
+    "original": {
+      "eval_start": "2023-12-29",
+      "eval_end": "2026-12-28",
+      "eval_days": 725,
+      "cum_simple_pct": 62.64,
+      "profit_wan_per_10w": 6.26,
+      "ann_simple_pct": 20.91,
+      "max_dd_simple_pct": -25.48,
+      "n_trades": 563,
+      "trades_per_year": 187.9,
+      "days_per_trade": 1.3,
+      "avg_trade_pct": 0.1113,
+      "win_rate_pct": 39.4,
+      "profit_factor": 1.28,
+      "overnight_rate_pct": 41.9,
+      "ex_top5_simple_pct": 16.36,
+      "n_fwd": 294,
+      "n_rev": 269,
+      "fwd_simple_pct": 28.89,
+      "rev_simple_pct": 33.75,
+      "whole_account_20w": {
+        "final_wan": 28.34,
+        "return_pct_of_20w": 41.71,
+        "max_dd_pct_of_peak": -27.86,
+        "base_50_only_final_wan": 22.08,
+        "base_50_only_ret_pct": 10.39,
+        "underlying_pct": 20.79
+      }
+    },
+    "raw_simple_pct": 62.641654971302295,
+    "raw_excess_pp": 41.89605758996023,
+    "raw_30_pct": 20.054483594228365,
+    "delayed": 2,
+    "volume_checked_simple_pct": 62.594573992017914,
+    "volume_checked_excess_pp": 41.84897661067584,
+    "fixed_lots": {
+      "base_shares": 54500,
+      "capped": 129,
+      "minimum_cash": 91.45255999999418,
+      "max_volume_pct": 86.64546899841018,
+      "profit": 58418.658840000106,
+      "return_pct": 58.418658840000106,
+      "hold_profit": 20724.5406,
+      "excess_pp": 37.69411824000011
+    },
+    "dynamic_lots": {
+      "base_shares": 54500,
+      "capped": 0,
+      "minimum_cash": 70082.83792,
+      "max_volume_pct": 27.344992050874406,
+      "profit": 19985.677200000093,
+      "return_pct": 19.985677200000083,
+      "hold_profit": 20724.5406,
+      "excess_pp": -0.7388633999999075
+    },
+    "uniform_30": {
+      "legacy": {
+        "trades": 563,
+        "win_pct": 39.43161634103019,
+        "t_pct": 20.03750792532928,
+        "excess_pp": -0.7080894560127893,
+        "cagr_pct": 6.276927464433224,
+        "max_dd_pct": -7.487125265117777,
+        "intraday_n": 327,
+        "intraday_pp": -28.266394208132272,
+        "overnight_pp": 48.30390213346155
+      },
+      "mutex": {
+        "trades": 568,
+        "win_pct": 41.19718309859155,
+        "t_pct": 21.161156772104572,
+        "excess_pp": 0.41555939076250437,
+        "cagr_pct": 6.607510958398777,
+        "max_dd_pct": -4.641785854556158,
+        "intraday_n": 367,
+        "intraday_pp": -11.723992915660157,
+        "overnight_pp": 32.885149687764724
+      },
+      "independent": {
+        "trades": 834,
+        "win_pct": 42.20623501199041,
+        "t_pct": 32.53052881796255,
+        "excess_pp": 11.784931436620477,
+        "cagr_pct": 9.84289661628155,
+        "max_dd_pct": -4.5173386484024025,
+        "intraday_n": 505,
+        "intraday_pp": -17.826275762807825,
+        "overnight_pp": 50.356804580770365
+      }
+    },
+    "all_proxy_30_pct": 19.90589816133339
+  }
+]

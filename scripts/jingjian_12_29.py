@@ -1,4 +1,4 @@
-"""精简12.29（L90）固定版。ETF 双向互斥，按下一交易分钟模拟成交。
+"""精简12.29（L100）固定版。ETF 双向互斥，按下一交易分钟模拟成交。
 
 python scripts/jingjian_12_29.py --npz 588000.npz --export-csv trades.csv --json
 """
@@ -19,6 +19,7 @@ else:
     import fusion_12_28 as fusion
 
 NAME = "精简12.29"
+PARAMETER_ID = "L100"
 
 
 @dataclass(frozen=True)
@@ -33,11 +34,11 @@ class EntryRules:
 
 
 FWD = EntryRules(24, 209, 10, 75, 50, 10)
-REV = EntryRules(44, 179, 25, 150, 10, 25)
-L90_EXIT = fusion.ExitRules(
-    vwap_buffer=0.003, grace=30, confirmations=5, trend_confirmations=45,
+REV = EntryRules(29, 179, 15, 150, 15, 10)
+EXIT_RULES = fusion.ExitRules(
+    vwap_buffer=0.003, grace=30, confirmations=5, trend_confirmations=40,
     stop=0.015, trail_activation=0.015, trail_wait=30, trail_drawdown=0.025,
-    reverse_drop=0.035, reverse_bounce=0.004,
+    reverse_drop=0.035, reverse_bounce=0.008,
 )
 
 
@@ -68,13 +69,13 @@ def prepare_market(m: fusion.Market) -> fusion.Market:
 
 
 def backtest(m: fusion.Market) -> dict[str, Any]:
-    result = fusion.backtest(prepare_market(m), mode="mutex", force_final=False, rules=L90_EXIT)
+    result = fusion.backtest(prepare_market(m), mode="mutex", force_final=False, rules=EXIT_RULES)
     trades = result["trades"]
     intraday = [t for t in trades if t["entry_index"] // fusion.BARS == t["exit_index"] // fusion.BARS]
     net_sum = sum(t["net_ret"] for t in trades) * 100
     day_sum = sum(t["net_ret"] for t in intraday) * 100
     result["summary"].update(
-        strategy=NAME, parameter_id="L90", sum_net_pct=net_sum,
+        strategy=NAME, parameter_id=PARAMETER_ID, sum_net_pct=net_sum,
         intraday_count=len(intraday), intraday_sum_net_pct=day_sum,
         overnight_count=len(trades) - len(intraday), overnight_sum_net_pct=net_sum - day_sum,
     )
@@ -82,7 +83,7 @@ def backtest(m: fusion.Market) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=f"{NAME}（L90）ETF 互斥回测")
+    parser = argparse.ArgumentParser(description=f"{NAME}（{PARAMETER_ID}）ETF 互斥回测")
     parser.add_argument("--npz", type=Path, required=True, help="带分钟成交份额的标准 ETF NPZ")
     parser.add_argument("--asset-key", default="etf", help="标的字段前缀")
     parser.add_argument("--export-csv", type=Path, help="导出逐笔成交，末期未平仓的退出字段留空")
@@ -98,7 +99,7 @@ def main() -> None:
     if args.json:
         print(json.dumps({"summary": s, "active": result["active"]}, ensure_ascii=False, allow_nan=False))
         return
-    print(f"{NAME}（L90）  {s['asset_start']} 至 {s['asset_end']}")
+    print(f"{NAME}（{PARAMETER_ID}）  {s['asset_start']} 至 {s['asset_end']}")
     print(f"完成 {s['n_trades']} 笔，正 T {s['n_fwd']}，反 T {s['n_rev']}，未平 {s['unclosed']} 笔")
     if s["n_trades"]:
         print(f"笔均净收益 {s['mean_net_pct']:.6f}%，胜率 {s['win_pct']:.2f}%")

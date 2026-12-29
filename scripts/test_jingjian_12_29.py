@@ -18,7 +18,7 @@ class EntryTests(unittest.TestCase):
     def test_sessions_and_thresholds(self):
         for side, inject, lo, hi, move, jump in (
             (1, _inject_fwd_raw, 24, 209, .005, 10),
-            (-1, _inject_rev_raw, 44, 179, .001, 25),
+            (-1, _inject_rev_raw, 29, 179, .0015, 10),
         ):
             for bar in (lo - 1, lo, hi, hi + 1):
                 with self.subTest(side=side, bar=bar):
@@ -42,7 +42,7 @@ class EntryTests(unittest.TestCase):
         raw = fixture()
         # 在原始买卖候选上单独控制均价偏离和市场动量。
         bars = [30, 45, 60, 75, 90, 105]
-        for k, price in zip(bars, [1.0009, 1.0076, 1.006, .998, .996, .994]):
+        for k, price in zip(bars, [1.0009, 1.0076, 1.006, .9986, .998, .994]):
             set_price(raw, k, price)
         set_price(raw, 95, .984, 97)
         m = instrument(raw, list(zip(bars, [1, 1, 1, -1, -1, -1])))
@@ -50,11 +50,15 @@ class EntryTests(unittest.TestCase):
             m.ratio[START + k - 5] = .8
             m.ratio[START + k] = 1.6
             m.fc.proj_jump_yi5[DAY, k] = m.signals[START + k] * 30
+            # 固定动量，避免 0.14% 乖离的反例被动量门槛提前排除。
+            m.fc.p_ret5[DAY, k] = m.signals[START + k] * .006
         out = strategy.prepare_market(m)
         np.testing.assert_array_equal(out.signals[START + np.array(bars)], [0, 0, 1, 0, -1, -1])
         result = strategy.backtest(m)
         # 90 时正 T 仍持有，105 时当日买入份额冻结，两次反 T 都不能开。
         self.assertEqual(result["summary"]["mode"], "mutex")
+        self.assertEqual(result["summary"]["strategy"], "精简12.29")
+        self.assertEqual(result["summary"]["parameter_id"], "L100")
         self.assertFalse(result["active"])
         row, = result["trades"]
         self.assertEqual((row["side"], row["exit_index"]), ("FWD", START + 96))
@@ -74,7 +78,7 @@ class EntryTests(unittest.TestCase):
 class ExitTests(unittest.TestCase):
     def check_exit(self, raw, expected, side=1, signal=30, reason="VWAP", volume=None):
         m = instrument(raw, [(signal, side)], volume)
-        row, = fusion.backtest(m, mode="mutex", rules=strategy.L90_EXIT)["trades"]
+        row, = fusion.backtest(m, mode="mutex", rules=strategy.EXIT_RULES)["trades"]
         self.assertEqual((row["exit_reason"], row["exit_index"]), (reason, START + expected))
 
     def test_d_is_decided_at_first_eligible_bar_and_counts_prior_minutes(self):
@@ -83,9 +87,9 @@ class ExitTests(unittest.TestCase):
             set_price(raw, 32, 1 - side * .004, 120)
             self.check_exit(raw, 62, side)  # 31 成交，保护 30 分钟，均价持平。
             raw["adj_vwap"][DAY, 61] = 1 + side * .001
-            self.check_exit(raw, 77, side)  # 第 45 根是 76，门槛不因均价回平而改变。
+            self.check_exit(raw, 72, side)  # 第 40 根是 71，门槛不因均价回平而改变。
             set_price(raw, 63, 1 - side * .0025)
-            self.check_exit(raw, 109, side)  # 回到缓冲带，64 起重计 45 根。
+            self.check_exit(raw, 104, side)  # 回到缓冲带，64 起重计 40 根。
             set_price(raw, 64, 1 - side * .016)
             self.check_exit(raw, 65, side, reason="STOP")
 
@@ -93,7 +97,7 @@ class ExitTests(unittest.TestCase):
         raw = fixture(days=2)
         set_price(raw, 201, .996, 300)
         raw["adj_vwap"][DAY, 230] = 1.001
-        self.check_exit(raw, 285, signal=199)
+        self.check_exit(raw, 280, signal=199)
         raw = fixture(days=2)
         set_price(raw, 240, .996, 300)
         raw["adj_vwap"][DAY + 1] = 1.001
@@ -114,8 +118,9 @@ class ExitTests(unittest.TestCase):
         self.check_exit(raw, 63, reason="TRAIL")
         raw = fixture()
         set_price(raw, 32, .964)
-        set_price(raw, 33, .968)
-        self.check_exit(raw, 34, side=-1, reason="REBOUND")
+        set_price(raw, 33, .968)  # 已反弹超过 0.40%，仍须等到 0.80%。
+        set_price(raw, 34, .964 * 1.008)
+        self.check_exit(raw, 35, side=-1, reason="REBOUND")
 
 
 if __name__ == "__main__":

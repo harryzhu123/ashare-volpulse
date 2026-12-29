@@ -5,32 +5,28 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 构建平台（macOS 仅上传 DMG 到本次运行的 Artifacts）
+        type: choice
+        required: true
+        default: windows
+        options:
+          - windows
+          - macos
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.platform || 'windows' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            os: windows-latest
-            package_script: package:win
-            artifact_pattern: |
-              release/*.zip
-          - platform: macos
-            os: macos-latest
-            package_script: package:mac
-            artifact_pattern: |
-              release/*.dmg
+    # 推送版本标签时没有手动输入，只构建 Windows。
+    name: Build (${{ inputs.platform || 'windows' }})
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-latest' || 'windows-latest' }}
 
     steps:
       - name: Checkout repository
@@ -58,23 +54,30 @@ jobs:
       - name: Run unit tests
         run: npm run test
 
-      - name: Package (${{ matrix.platform }})
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        run: npm run package:win
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
         env:
           # 未配置 Apple 开发者签名证书时禁用自动发现，避免 macOS 打包失败
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npm run ${{ matrix.package_script }}
+        run: npm run package:mac
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.platform }}
-          path: ${{ matrix.artifact_pattern }}
+          name: release-${{ inputs.platform || 'windows' }}
+          path: ${{ runner.os == 'macOS' && 'release/*.dmg' || 'release/*.zip' }}
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.platform != 'macos'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -87,16 +90,16 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Download all artifacts
+      - name: Download Windows artifact
         uses: actions/download-artifact@v8
         with:
+          name: release-windows
           path: artifacts
-          merge-multiple: true
 
       - name: Generate SHA256SUMS
         working-directory: artifacts
         run: |
-          sha256sum * > SHA256SUMS.txt
+          sha256sum *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
@@ -116,5 +119,4 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             artifacts/*.zip
-            artifacts/*.dmg
             artifacts/SHA256SUMS.txt

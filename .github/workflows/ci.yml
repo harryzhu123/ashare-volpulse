@@ -18,17 +18,9 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
+    name: Verify (windows)
+    runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            os: windows-latest
-          - platform: macos
-            os: macos-latest
 
     steps:
       - name: Checkout repository
@@ -60,7 +52,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - name: Enforce verify matrix status
+      - name: Enforce Windows verification status
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}
         run: |

@@ -13,14 +13,16 @@ const points = (prices: number[], vwap: number | ((i: number) => number) = 0.98)
   }));
 
 function run(engine: FusionStrategyEngine, bars: FusionBarPoint[],
-  overrides: Partial<FusionSymbolEvaluationInput> = {}, date = day) {
+  overrides: Partial<FusionSymbolEvaluationInput> = {}, date = day, slope: number | null = null) {
   const b = bars.at(-1)!;
   return engine.evaluate({
-    mode: 'LIVE', phase: 'MORNING_SESSION', tradeDate: date, timestampMs: 1,
+    mode: 'LIVE', tradeDate: date, timestampMs: 1,
+    phase: b.minuteIndex === 239 ? 'POST_MARKET' : b.minuteIndex >= 120 ? 'AFTERNOON_SESSION'
+      : b.minuteIndex === 119 ? 'LUNCH_BREAK' : 'MORNING_SESSION',
     globalStale: false,
     marketContext: {
       source: 'unavailable', spreadPct: null, rl2Blocked: true, revRl2BullBlocked: false,
-      mktCumPctPrev: null, mktProjJumpYi5: null, mktCumSlope5d: null,
+      mktCumPctPrev: null, mktProjJumpYi5: null, mktCumSlope5d: slope,
     },
     symbols: [{
       name: 'ETF', symbol: ETF, enabled: true, snapshotValid: true, minuteIndex: b.minuteIndex,
@@ -95,12 +97,53 @@ describe('ETF 低开修复 #15470', () => {
     expect(e.getPositions()[0].tracking?.order).toBeUndefined();
   });
 
-  it('10:00 仍可发信号，10:01 只能成交', () => {
-    for (const minute of [29, 30]) {
+  it.each([29, 30, 119, 120, 209, 210, 238])('第 %i 根（从零计）首次企稳，下一交易分钟成交', minute => {
+    const e = new FusionStrategyEngine();
+    const p = points([...Array(minute - 2).fill(0.99), ...start]);
+    run(e, p.slice(0, minute + 1));
+    const events = run(restore(e), p).triggeredEvents;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      minuteIndex: minute + 1,
+      fusionMeta: { gapRecovery: true, isEntry: true, signalMinuteIndex: minute },
+    });
+  });
+
+  it('15:00 才首次满足时不留隔夜买单，午后也不追早盘错过的信号', () => {
+    for (const bars of [
+      points([...Array(237).fill(0.99), ...start.slice(0, 3)]),
+      points([...start, ...Array(133).fill(0.98)]),
+    ]) {
       const e = new FusionStrategyEngine();
-      const p = points([...Array(minute - 2).fill(0.99), ...start]);
-      run(e, p.slice(0, minute + 1));
-      expect(run(e, p).triggeredEvents).toHaveLength(minute === 29 ? 1 : 0);
+      expect(run(e, bars).symbolStates[ETF].gapRecovery).toBeFalsy();
+      expect(e.getPositions().some(row => row.tracking?.order)).toBe(false);
+    }
+  });
+
+  it.each([1, 1.01, 0.995])('开盘价 %s 不符合低开区间，盘中跌至昨收下方 2%% 也不触发', openPrice => {
+    const e = new FusionStrategyEngine();
+    const p = points([...Array(125).fill(openPrice), ...start]);
+    run(e, p.slice(0, -1), { openPrice });
+    expect(run(e, p, { openPrice }).triggeredEvents).toEqual([]);
+    expect(e.getPositions().some(row => row.tracking?.order)).toBe(false);
+  });
+
+  it('取消午后滞涨仅作用于低开仓，其他卖点和普通正反 T 仍然生效', () => {
+    const gap = restore(openGap());
+    const bars = points([...start, ...Array(118).fill(0.982)]);
+    run(gap, bars.slice(0, 121), {}, day, -0.02);
+    expect(run(gap, bars, {}, day, -0.02).triggeredEvents).toEqual([]);
+    expect(run(gap, points([...bars.map(b => b.price), 0.95, 0.951])).triggeredEvents[0].fusionMeta)
+      .toMatchObject({ gapRecovery: true, exitReason: 'STOP_LOSS' });
+    for (const side of ['FWD', 'REV'] as const) {
+      const e = new FusionStrategyEngine();
+      e.recordManualEntry({ symbol: ETF, name: 'ETF', tradeDate: day, minuteIndex: 119,
+        price: 0.98, side, nowMs: 1 });
+      const flat = points(Array(122).fill(0.98));
+      run(e, flat.slice(0, 121), {}, day, side === 'FWD' ? -0.02 : 0.02);
+      expect(run(e, flat).triggeredEvents[0].fusionMeta).toMatchObject({
+        tradeSide: side, exitReason: side === 'FWD' ? 'ACT15_T3_VOL_STALL' : 'REV_T3_VOL_RECOVER',
+      });
     }
   });
 

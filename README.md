@@ -66,7 +66,7 @@
 
 - **[精简12.29](docs/etf-jingjian-12-29.md)** 固定 L100 参数，ETF 正反 T 共用一份可卖底仓。使用[分钟回测脚本](scripts/jingjian_12_29.py)单独运行，保留看板现有设置。
 - **ETF 做 T**采用 [fusion-12.28 互斥版](docs/etf-fusion-12-28-mutex.md)。正 T #4249 和反 T #258665 共享一份可卖底仓，单个标的同一时间只能做一个方向，每笔按 30% 测算。
-- **[ETF 低开修复 #15470](docs/etf-gap-recovery-15470.md)** 和普通正 T 共用每日一次的开仓名额。低开至少 1% 且不足 2.5% 时，监控开盘价下方连续两分钟不创新低的机会。仅低开修复持仓使用 #4249 + D。
+- **[ETF 低开修复 #15470](docs/etf-gap-recovery-15470.md)** 和普通正 T 共用每日一次的开仓名额。正式开盘价较昨收低至少 1% 且不足 2.5% 时，全天观察至 14:59。价格仍低于开盘价且连续两分钟未创新低时触发。低开修复仓沿用 #4249 + D，取消午后滞涨卖点。
 - **个股做 T**仅使用 [正 T #4249](docs/etf-fusion-12-28-independent.md#stock-4249)，保留买入前 3 分钟贴均价线条件。看板区分信号与模拟成交，分时图按方向和开平仓标记 B/S，不自动下单。
 - **技术架构、算法口径、数据源与本地开发打包**：请参阅 [技术架构与开发指南](docs/ARCHITECTURE.md)（新环境本地运行若遇 `Error: Electron uninstall` 可执行 `npm run ensure:electron`，`npm run dev` 亦会自动经国内镜像补全 Electron 二进制）
 - **版本更新记录**：请参阅 [CHANGELOG.md](CHANGELOG.md)

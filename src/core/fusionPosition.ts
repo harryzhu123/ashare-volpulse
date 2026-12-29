@@ -126,7 +126,8 @@ export function exitSignal(
       return probe.wait === 45 ? 'RETEST_45' : 'ACT15_T1_NO_NEW_HIGH';
     }
   }
-  if (t >= 120 && slope !== null && sign * slope <= -0.01) {
+  // 低开修复仓不做午后滞涨退出，普通正 T 与反 T 仍按原量价条件判断。
+  if (!state.gapRecovery && t >= 120 && slope !== null && sign * slope <= -0.01) {
     const extreme = dayExtreme(bars, 119, rev);
     if (sign * (price - extreme * (1 - sign * 0.001)) >= 0) {
       return rev ? 'REV_T3_VOL_RECOVER' : 'ACT15_T3_VOL_STALL';

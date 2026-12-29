@@ -22,7 +22,7 @@ import {
   type IntradayPredictionProfile,
   type MinuteTurnoverPoint,
 } from './energyEngine';
-import type { MarketPhase } from './tradingClock';
+import { LAST_MINUTE_INDEX, type MarketPhase } from './tradingClock';
 
 /** 固定参数。保留旧预设读写兼容性，实际引擎只允许切换三个开关。 */
 export const DEFAULT_FUSION_STRATEGY_CONFIG: FusionStrategyConfig = {
@@ -738,7 +738,8 @@ function readVwap(bar: FusionBarPoint): number {
 function gapRecoverySummary({ asset, bar, bars, strategyId }: Frame): string | null {
   const { openPrice: open, prevClose: prev } = asset;
   const t = bar.minuteIndex;
-  if (strategyId !== 'fusion-12.28-mutex' || t < 2 || t > 29 ||
+  // 14:59 闭合的分钟线仍可发信号，15:00 闭合后当天已无下一根可成交分钟线。
+  if (strategyId !== 'fusion-12.28-mutex' || t < 2 || t >= LAST_MINUTE_INDEX ||
       !open || !prev || !Number.isFinite(open) || !Number.isFinite(prev) || open <= 0 || prev <= 0) return null;
   const gap = 1 - open / prev;
   // 取 [1%, 2.5%)，容忍二进制浮点在边界上的舍入误差。

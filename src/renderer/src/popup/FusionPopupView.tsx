@@ -123,7 +123,7 @@ export function FusionPopupView() {
 
   const handlePrimaryConfirm = () => {
     if (shouldClearOnAction && !current.isSimulated && !current.isReplay) {
-      void window.api.clearFusionPosition(current.symbol, side);
+      void window.api.clearFusionPosition(current.symbol, side, isEntry);
     }
     void window.api.dismissFusionPopup(current.id);
   };

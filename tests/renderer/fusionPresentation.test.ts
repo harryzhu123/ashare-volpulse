@@ -3,6 +3,7 @@ import { buildEnergyChartOption } from '@renderer/detail/chartOption';
 import {
   fusionAction,
   fusionChartMarkers,
+  fusionEntryBlockHint,
   fusionMinuteClose,
   fusionPositionBadge,
   fusionSideState,
@@ -45,7 +46,38 @@ function live(side: FusionTradeSide): FusionSymbolLiveState {
   };
 }
 
-describe('fusion-12.28 双向持仓与成交呈现', () => {
+describe('fusion-12.28 互斥版与历史成交呈现', () => {
+  it('互斥版禁止重复登记和冻结底仓开仓，在途时展示策略禁开原因', () => {
+    const FWD: FusionSymbolLiveState = {
+      ...live('FWD'), strategyId: 'fusion-12.28-mutex', entryBlocked: true,
+    };
+    const REV: FusionSymbolLiveState = {
+      ...FWD, inPosition: false, positionSide: null, revEntriesToday: 0,
+      statusHint: '正 T 已占用底仓',
+    };
+    const state = { ...FWD, bySide: { FWD, REV } };
+    expect(fusionEntryBlockHint(state, 'REV')).toBe('正 T 已占用底仓');
+    expect(fusionEntryBlockHint(state, 'FWD')).toBe('');
+    expect(fusionPositionBadge(REV, 'REV', '588000.SH').text).toBe('反T暂不可开');
+    const frozen = { ...REV, availShares: 0, frozenShares: 1, statusHint: 'T+1冻结' };
+    expect(fusionPositionBadge(frozen, 'REV', '588000.SH').text).toBe('反T已冻结');
+    expect(fusionEntryBlockHint({ ...frozen, bySide: { REV: frozen } }, 'REV')).toBe('T+1冻结');
+    const pending = { ...REV, statusHint: '等待模拟开仓' };
+    expect(fusionEntryBlockHint({ ...pending, bySide: { REV: pending } }, 'REV')).toBe('等待模拟开仓');
+    expect(fusionEntryBlockHint({ ...REV, entryBlocked: false }, 'FWD')).toBe('');
+  });
+
+  it('互斥版和历史独立版保留模拟成交 B/S 时间及方向', () => {
+    const old = event('REV', true, 10);
+    const updated = event('FWD', true, 20);
+    updated.fusionMeta!.strategyId = 'fusion-12.28-mutex';
+    const markers = fusionChartMarkers([old, updated], old.symbol, old.tradeDate);
+    expect(markers.map(m => m.short)).toEqual(['S·反开', 'B·正开']);
+    expect(markers.map(m => m.timeline)).toEqual([
+      '信号 09:40 · 模拟成交 09:41', '信号 09:50 · 模拟成交 09:51',
+    ]);
+  });
+
   it('从旧单仓快照和独立快照提取正确方向，反 T 卖出底仓后仍然显示待回补', () => {
     const FWD = live('FWD');
     const REV = live('REV');
@@ -54,6 +86,8 @@ describe('fusion-12.28 双向持仓与成交呈现', () => {
     const state = { ...FWD, bySide: { FWD, REV } };
     expect(fusionSideState(state, 'REV')?.entryPrice).toBe(1.32);
     expect(fusionSideState(state, 'FWD')?.entryPrice).toBe(1.318);
+    expect(fusionEntryBlockHint(state, 'REV')).toBe('');
+    expect(fusionEntryBlockHint(state, 'FWD')).toBe('');
     expect(fusionPositionBadge(REV, 'REV', '588000.SH')).toMatchObject({
       text: '反T待回补 -0.50%', tone: 'badge-down',
     });

@@ -198,8 +198,8 @@ export class DashboardStateBuilder {
     this.fusionEngine.updateConfig(next);
   }
 
-  clearFusionPosition(symbol: string, nowMs: number, side?: 'FWD' | 'REV'): FusionPositionRow {
-    const next = this.fusionEngine.clearPosition(symbol, nowMs, side);
+  clearFusionPosition(symbol: string, nowMs: number, side?: 'FWD' | 'REV', discardEntry = false): FusionPositionRow {
+    const next = this.fusionEngine.clearPosition(symbol, nowMs, side, discardEntry);
     if (!this.isStopped()) {
       for (const row of this.fusionEngine.getPositions()) {
         if (row.symbol === next.symbol && (!side || row.side === side)) this.db.upsertFusionPosition(row);
@@ -216,6 +216,9 @@ export class DashboardStateBuilder {
     side?: 'FWD' | 'REV';
     nowMs: number;
   }): FusionPositionRow {
+    if (this.fusionEngine.getHydratedTradeDate() !== params.tradeDate && !this.isStopped()) {
+      this.fusionEngine.hydrate(params.tradeDate, this.db.getFusionPositions(), this.db.getTriggeredRuleKeys(params.tradeDate));
+    }
     const snap = this.store.latestSnapshots.get(params.symbol.trim().toUpperCase());
     const minuteIndex = snap ? (resolveSnapshotMinute(snap.timestampMs)?.minuteIndex ?? null) : null;
     const next = this.fusionEngine.recordManualEntry({

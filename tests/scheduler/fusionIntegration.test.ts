@@ -115,7 +115,7 @@ describe('Fusion 分钟闭合与看板状态衔接', () => {
     expect(dash.fusion?.symbolStates[symbol].bySide?.FWD?.inPosition).toBe(false);
     expect(events).toMatchObject([{
       symbol, eventType: 'FUSION_SELL', tradeDate, minuteIndex: last,
-      fusionMeta: { tradeSide: 'FWD', isEntry: false, signalMinuteIndex: last - 1,
+      fusionMeta: { strategyId: 'fusion-12.28-mutex', tradeSide: 'FWD', isEntry: false, signalMinuteIndex: last - 1,
         triggerPrice: 0.965, exitReason: 'STOP_LOSS' },
     }]);
     builder.buildDashboardState(context);
@@ -160,26 +160,85 @@ describe('Fusion 分钟闭合与看板状态衔接', () => {
     expect(events).toMatchObject([{ eventType: 'FUSION_SELL', minuteIndex: last }]);
   });
 
-  it.each(['FWD', 'REV'] as const)('清除 %s 后另一个方向的持仓及挂起状态可独立恢复', (side) => {
+  it('正 T 止损在途时，冲突手工卖开会被拒绝，数据库记录保持原样', () => {
+    const { builder, context, events, close } = prepare(119);
+    const before = db.getFusionPositions();
+    const register = () => builder.recordManualFusionEntry({
+      symbol, name: symbol, tradeDate, price: 0.965, nowMs: close, side: 'REV',
+    });
+    expect(register).toThrow();
+    expect(db.getFusionPositions()).toEqual(before);
+    builder.resetAlertContextForDate(tradeDate);
+    builder.buildDashboardState(context);
+    expect(events).toHaveLength(1);
+    expect(register).toThrow();
+    const restored = builder.buildDashboardState({ ...context, justClosedSession: false });
+    expect(restored.fusion?.symbolStates[symbol].bySide?.REV).toMatchObject({
+      inPosition: false, availShares: 0, frozenShares: 1,
+    });
+  });
+
+  it('尚未刷新看板时也须从数据库恢复未平仓，手工忽略后才释放给反方向', () => {
+    const { store, close } = prepare(119);
+    const fresh = new DashboardStateBuilder({
+      database: db,
+      store,
+      getPredictionProfile: () => null,
+      isStopped: () => false,
+      onAlertTriggered: () => {},
+    });
+    const register = () => fresh.recordManualFusionEntry({
+      symbol, name: symbol, tradeDate, price: 0.965, nowMs: close, side: 'REV',
+    });
+    expect(() => register()).toThrow();
+    fresh.clearFusionPosition(symbol, close, 'FWD', true);
+    expect(register()).toMatchObject({ side: 'REV', status: 'OPEN', availShares: 0 });
+    expect(db.getFusionPositions().filter((row) => row.status === 'OPEN')).toMatchObject([{ side: 'REV' }]);
+  });
+
+  it('只纠正原方向的价格，另一只 ETF 可单独登记，与第一只分开恢复', () => {
     const { builder, context, close } = prepare(119);
-    builder.recordManualFusionEntry({ symbol, name: symbol, tradeDate, price: 0.965, nowMs: close, side: 'REV' });
+    const other = '159915.SZ';
+    builder.recordManualFusionEntry({ symbol, name: symbol, tradeDate, price: 0.993, nowMs: close, side: 'FWD' });
+    builder.recordManualFusionEntry({ symbol: other, name: other, tradeDate, price: 2.2, nowMs: close, side: 'REV' });
+    builder.resetAlertContextForDate(tradeDate);
+    const view = builder.buildDashboardState({ ...context, justClosedSession: false });
+    expect(view.fusion?.symbolStates[symbol].bySide?.FWD).toMatchObject({
+      inPosition: true, entryPrice: 0.993, availShares: 1, frozenShares: 1, pendingExitReason: 'STOP_LOSS',
+    });
+    const opens = db.getFusionPositions().filter((p) => p.status === 'OPEN');
+    expect(opens).toHaveLength(2);
+    expect(opens.find((p) => p.symbol === other)).toMatchObject({ side: 'REV', entryPrice: 2.2 });
+    builder.clearFusionPosition(symbol, close + 1_000, 'FWD');
+    expect(db.getFusionPositions().filter((p) => p.status === 'OPEN')).toMatchObject([{ symbol: other, side: 'REV' }]);
+  });
+
+  it.each(['FWD', 'REV'] as const)('兼容升级前已双持仓，清除 %s 后另一方向仍可恢复', (side) => {
+    const { builder, context, close } = prepare(119);
+    const forward = db.getFusionPositions().find((row) => row.side === 'FWD')!;
+    db.upsertFusionPosition({
+      ...forward, side: 'REV', availShares: 0, frozenShares: 0, entriesTodayCount: 0, revEntriesTodayCount: 1,
+      entryPrice: 0.965, pendingExitReason: null, tracking: { peak: 0.965 },
+    });
+    builder.resetAlertContextForDate(tradeDate);
     const other = side === 'FWD' ? 'REV' : 'FWD';
-    const retained = db.getFusionPositions().find((row) => row.side === other);
-    expect(retained?.status).toBe('OPEN');
+    const retained = db.getFusionPositions().find((row) => row.side === other)!;
+    expect(retained.status).toBe('OPEN');
     builder.clearFusionPosition(symbol, close + 1_000, side);
     builder.resetAlertContextForDate(tradeDate);
     const view = builder.buildDashboardState({ ...context, justClosedSession: false });
     const states = view.fusion?.symbolStates[symbol].bySide;
     expect(states?.[side]?.inPosition).toBe(false);
     expect(states?.[other]?.inPosition).toBe(true);
-    expect(db.getFusionPositions().find((row) => row.side === other)).toEqual(retained);
+    expect(db.getFusionPositions().find((row) => row.side === other)).toMatchObject({
+      status: 'OPEN', pendingExitReason: retained.pendingExitReason, entryPrice: retained.entryPrice,
+    });
     expect(db.getFusionPositions().find((row) => row.side === side)?.status).toBe('CLOSED');
   });
 
-  it('同标的同分钟正 T 平仓和反 T 卖开分别保留告警键和弹窗 ID', () => {
+  it('恢复旧版冲突的挂单时，只执行正 T 平仓，不补发反 T 开仓告警', () => {
     const { builder, context, events } = prepare(119);
-    // 正 T 止损在排队，同时恢复同一分钟已触发的反 T 卖开。
-    const [forward] = db.getFusionPositions();
+    const forward = db.getFusionPositions().find((row) => row.side === 'FWD')!;
     db.upsertFusionPosition({
       ...forward, side: 'REV', status: 'CLOSED', frozenShares: 0, entriesTodayCount: 0,
       entryDate: null, entryMinuteIndex: null, entryPrice: null, pendingExitReason: null,
@@ -189,10 +248,12 @@ describe('Fusion 分钟闭合与看板状态衔接', () => {
     builder.buildDashboardState(context);
     expect(events).toMatchObject([
       { eventType: 'FUSION_SELL', minuteIndex: 119, fusionMeta: { tradeSide: 'FWD', isEntry: false } },
-      { eventType: 'FUSION_SELL', minuteIndex: 119, fusionMeta: { tradeSide: 'REV', isEntry: true } },
     ]);
-    const ids = events.map((event) => db.insertAlertEvent(event));
-    expect(new Set(ids).size).toBe(2);
-    expect(new Set(db.getTriggeredRuleKeys(tradeDate)).size).toBe(2);
+    db.insertAlertEvent(events[0]);
+    builder.resetAlertContextForDate(tradeDate);
+    builder.buildDashboardState(context);
+    expect(events).toHaveLength(1);
+    expect(db.getTriggeredRuleKeys(tradeDate)).toHaveLength(1);
+    expect(db.getFusionPositions().some((row) => row.tracking?.order)).toBe(false);
   });
 });

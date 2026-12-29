@@ -2,10 +2,7 @@
 
 **正 T 采用 #4249，反 T 采用 #258665。两个方向可以同时持仓，每个方向每天最多开仓一次，每笔分别按 30% 计算。** 正 T 先买后卖，反 T 先卖已有底仓、再买回等量份额。两边各自判断退出，反向信号不会自动结束原交易。
 
-> **版本范围**
-> [看板引擎](../src/core/fusionStrategyEngine.ts)、[平仓条件](../src/core/fusionPosition.ts)与[分钟回测脚本](../scripts/fusion_12_28.py)均已实现本方案。看板只做模拟跟踪和提醒，不接入券商下单。历史版本保留在[旧版互斥说明](etf-dual-t-mutex-strategy.md)。
-
-自选股中，ETF 两个方向可分别登记和清除。关闭反 T 卖开后仍跟踪已有反 T 的买回。升级沿用全局开关、单标的开关、弹窗及反 T 开关，旧预设不再改变固定参数。首次启动自动迁移旧持仓，已有开仓和冻结份额按方向保留，旧记录没有的 45 分钟观察从升级后开始。历史提醒保留原标记，不回写为新策略的成交。
+> **历史对照版本**。当前看板采用 [fusion-12.28 互斥版](etf-fusion-12-28-mutex.md)。以下为独立版的历史规则和研究结果，可通过回测参数 `--mode independent` 复现。两个版本共用开平仓条件，区别在于共享底仓和并发限制。
 
 实时判断使用已完成的分钟线，行情或历史不足可能使提醒与完整数据回放有差异。历史不足时看板允许沿用昨日分时占比作为预测回退，缺少大盘预测变化时不开仓。实时价格取行情源原始价格，离线跨日价差采用输入数据的复权口径。
 
@@ -139,7 +136,7 @@
 
 ```sh
 python scripts/test_fusion_12_28.py
-python scripts/fusion_12_28.py --npz 588000.npz --force-final --export-csv trades.csv --json
+python scripts/fusion_12_28.py --npz 588000.npz --mode independent --force-final --export-csv trades.csv --json
 python scripts/fusion_12_28.py --npz 588000.npz --mode mutex --force-final --json
 python scripts/fusion_12_28.py --npz stock.npz --asset-key stock --asset-type sh_main --json
 ```

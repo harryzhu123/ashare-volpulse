@@ -270,8 +270,8 @@ export class PollingScheduler {
     return this.db.getFusionPositions();
   }
 
-  clearFusionPosition(symbol: string, side?: 'FWD' | 'REV'): FusionPositionRow[] {
-    this.stateBuilder.clearFusionPosition(symbol, this.nowFn(), side);
+  clearFusionPosition(symbol: string, side?: 'FWD' | 'REV', discardEntry = false): FusionPositionRow[] {
+    this.stateBuilder.clearFusionPosition(symbol, this.nowFn(), side, discardEntry);
     this.configRevision += 1;
     return this.db.getFusionPositions();
   }

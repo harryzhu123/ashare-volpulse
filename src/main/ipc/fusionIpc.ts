@@ -30,19 +30,24 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
 
   ipcMain.handle(
     IPC_CHANNELS.FUSION_CLEAR_POSITION,
-    (_event, symbol: string, side?: FusionTradeSide): FusionPositionRow[] => {
+    (_event, symbol: string, side?: FusionTradeSide, discardEntry = false): FusionPositionRow[] => {
       if (side !== undefined && side !== 'FWD' && side !== 'REV') throw new Error('无效的做 T 方向');
       const normalized = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
       if (!normalized) {
         throw new Error('标的代码不能为空');
       }
       if (runtime.scheduler) {
-        const rows = runtime.scheduler.clearFusionPosition(normalized, side);
+        const rows = runtime.scheduler.clearFusionPosition(normalized, side, discardEntry === true);
         void runtime.scheduler.refreshNow().catch(() => {});
         return rows;
       }
       if (!runtime.database) return [];
-      runtime.database.deleteFusionPosition(normalized, side);
+      const engine = new FusionStrategyEngine();
+      engine.hydrate(null, runtime.database.getFusionPositions(), []);
+      engine.clearPosition(normalized, Date.now(), side, discardEntry === true);
+      for (const row of engine.getPositions()) {
+        if (row.symbol === normalized && (!side || side === row.side)) runtime.database.upsertFusionPosition(row);
+      }
       return runtime.database.getFusionPositions();
     }
   );
@@ -62,7 +67,7 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         throw new Error('仅支持对沪深 A 股个股或场内 ETF 登记做 T 持仓');
       }
       const resolvedSide: FusionTradeSide = side === 'REV' ? 'REV' : 'FWD';
-      if (resolvedSide === 'REV' && strategyId !== 'fusion-12.28') {
+      if (resolvedSide === 'REV' && strategyId !== 'fusion-12.28-mutex') {
         throw new Error('反T卖开仅适用于场内ETF，个股仅支持正T买入');
       }
 
@@ -77,7 +82,9 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
       const watchlistName =
         runtime.database.getWatchlist().find((w) => w.symbol.toUpperCase() === normalized)?.name ??
         normalized;
-      const entry = new FusionStrategyEngine().recordManualEntry({
+      const engine = new FusionStrategyEngine(runtime.monitorSettingsStore?.load().fusionStrategy);
+      engine.hydrate(tradeDate, runtime.database.getFusionPositions(), runtime.database.getTriggeredRuleKeys(tradeDate));
+      const entry = engine.recordManualEntry({
         symbol: normalized, name: watchlistName, tradeDate, price, side: resolvedSide,
         minuteIndex: timestampToMinuteIndex(nowMs), nowMs,
       });
@@ -125,7 +132,7 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         runtime.monitorSettingsStore?.load().fusionStrategy ?? DEFAULT_FUSION_STRATEGY_CONFIG;
 
       const isEntry = tradeSide === 'REV' ? action === 'SELL' : action === 'BUY';
-      const strategyId = tradeSide === 'REV' || isEtf ? 'fusion-12.28' : 'stock_4249';
+      const strategyId = tradeSide === 'REV' || isEtf ? 'fusion-12.28-mutex' : 'stock_4249';
       const triggerPrice = isEtf ? 1.125 : 88.6;
       const vwap = isEtf ? (tradeSide === 'REV' ? 1.131 : 1.12) : 88.15;
       const entryPrice = isEtf

@@ -144,7 +144,7 @@ export interface PreloadApi {
   markAllAlertsRead(tradeDate?: string): Promise<number>;
   simulateAlert(direction: AlertDirection, symbol?: string): Promise<AlertDispatchPayload>;
   getFusionPositions(): Promise<FusionPositionRow[]>;
-  clearFusionPosition(symbol: string, side?: FusionTradeSide): Promise<FusionPositionRow[]>;
+  clearFusionPosition(symbol: string, side?: FusionTradeSide, discardEntry?: boolean): Promise<FusionPositionRow[]>;
   recordManualFusionEntry(
     symbol: string,
     price: number,

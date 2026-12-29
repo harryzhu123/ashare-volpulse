@@ -29,7 +29,7 @@ export type AlertEventType = 'VOLUME_SLOPE' | ThresholdAlertRuleType | 'FUSION_B
 export type FusionStrategyPreset = 'high_avg_ref' | 'same_freq';
 
 /** 前两个为当前策略，后两个用于读取历史告警。 */
-export type FusionStrategyId = 'fusion-12.28' | 'stock_4249' | 'etf_dual_t_mutex' | 'fusion_high_avg_ref';
+export type FusionStrategyId = 'fusion-12.28-mutex' | 'stock_4249' | 'fusion-12.28' | 'etf_dual_t_mutex' | 'fusion_high_avg_ref';
 
 /** 做 T 交易方向（FWD=正T先买后卖，REV=反T先卖后买） */
 export type FusionTradeSide = 'FWD' | 'REV';
@@ -177,14 +177,14 @@ export interface FusionTracking {
   probes?: FusionRetest[];
 }
 
-/** fusion_positions 按 (symbol, side) 独立交收与恢复。 */
+/** fusion_positions 按 (symbol, side) 保存状态，ETF 两方向共享可卖底仓，兼容升级前的双持仓。 */
 export interface FusionPositionRow {
   tracking?: FusionTracking;
   symbol: string;
   name: string;
   status: 'OPEN' | 'CLOSED';
   side: FusionTradeSide;
-  /** 本方向可卖底仓，不能借用另一方向的份额。 */
+  /** 本方向记账的可卖份额。ETF 开仓前还需检查同标的另一侧是否占用或冻结。 */
   availShares: number;
   /** 当日新买处于 T+1 冻结态份额 */
   frozenShares: number;
@@ -227,6 +227,8 @@ export interface FusionPositionRow {
 
 /** 单只自选股实时 Fusion 做 T 状态视图（供 HUD 与自选股列表展示） */
 export interface FusionSymbolLiveState {
+  /** 当前方向受已有仓位、在途委托、T+1 或当日名额限制。已有仓位仍允许纠价。 */
+  entryBlocked?: boolean;
   bySide?: Partial<Record<FusionTradeSide, FusionSymbolLiveState>>;
   enabled: boolean;
   strategyId: FusionStrategyId | null;

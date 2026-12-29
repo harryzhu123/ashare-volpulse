@@ -107,10 +107,10 @@ function buildUniformMinuteSeries(count: number, perMinute: number): MinuteTurno
 }
 
 describe('fusionStrategyEngine pure helpers', () => {
-  it('routes ETFs to fusion-12.28, A-share stocks to stock_4249, and ignores indices', () => {
-    expect(resolveFusionSymbolStrategy('588000.SH')).toBe('fusion-12.28');
-    expect(resolveFusionSymbolStrategy('159915.SZ')).toBe('fusion-12.28');
-    expect(resolveFusionSymbolStrategy('588170.SH')).toBe('fusion-12.28');
+  it('routes ETFs to fusion-12.28-mutex, A-share stocks to stock_4249, and ignores indices', () => {
+    expect(resolveFusionSymbolStrategy('588000.SH')).toBe('fusion-12.28-mutex');
+    expect(resolveFusionSymbolStrategy('159915.SZ')).toBe('fusion-12.28-mutex');
+    expect(resolveFusionSymbolStrategy('588170.SH')).toBe('fusion-12.28-mutex');
     expect(resolveFusionSymbolStrategy('603986.SH')).toBe('stock_4249');
     expect(resolveFusionSymbolStrategy('300750.SZ')).toBe('stock_4249');
     expect(resolveFusionSymbolStrategy('302132.SZ')).toBe('stock_4249');
@@ -267,8 +267,9 @@ describe('fusionStrategyEngine pure helpers', () => {
     expect(isFusionAlertEventType('PRICE_ABOVE')).toBe(false);
     expect(getFusionSignalTitle({ tradeSide: 'REV', isEntry: true }, 'FUSION_SELL')).toBe('ETF反T卖开');
     expect(getFusionSignalTitle({ tradeSide: 'REV', isEntry: false }, 'FUSION_BUY')).toBe('ETF反T买回');
+    expect(getFusionSignalTitle({ strategyId: 'fusion-12.28-mutex', tradeSide: 'FWD', isEntry: true }, 'FUSION_BUY')).toBe('正T买入');
+    expect(getFusionSignalTitle({ strategyId: 'fusion-12.28-mutex', tradeSide: 'FWD', isEntry: false }, 'FUSION_SELL')).toBe('正T卖出');
     expect(getFusionSignalTitle({ strategyId: 'fusion-12.28', tradeSide: 'FWD', isEntry: true }, 'FUSION_BUY')).toBe('正T买入');
-    expect(getFusionSignalTitle({ strategyId: 'fusion-12.28', tradeSide: 'FWD', isEntry: false }, 'FUSION_SELL')).toBe('正T卖出');
     expect(getFusionSignalTitle({ strategyId: 'etf_dual_t_mutex' }, 'FUSION_BUY')).toBe('做T买入');
     expect(getFusionSignalTitle({ strategyId: 'stock_4249' }, 'FUSION_SELL')).toBe('正T卖出');
     expect(getFusionExitReasonLabel('REV_STOP_LOSS')).toContain('防卖飞');
@@ -350,7 +351,7 @@ function twoSignals(second: 'FWD' | 'REV' = 'REV') {
   });
 }
 
-describe('fusion-12.28 开仓与成交', () => {
+describe('fusion-12.28-mutex 开仓与成交', () => {
   it('闭合时只发委托，下一根收盘成交，重复轮询与重启不重复报点', () => {
     const bars = buildEntrySignalBars(31);
     const engine = new FusionStrategyEngine();
@@ -365,7 +366,7 @@ describe('fusion-12.28 开仓与成交', () => {
     expect(fill.triggeredEvents[0]).toMatchObject({
       eventType: 'FUSION_BUY', minuteIndex: 30,
       fusionMeta: {
-        strategyId: 'fusion-12.28', tradeSide: 'FWD', isEntry: true, signalMinuteIndex: 29,
+        strategyId: 'fusion-12.28-mutex', tradeSide: 'FWD', isEntry: true, signalMinuteIndex: 29,
         signalDate: TODAY, triggerPrice: bars[30].price, targetWeight: 0.3,
       },
     });
@@ -415,51 +416,218 @@ describe('fusion-12.28 开仓与成交', () => {
   });
 });
 
-describe('正反 T 独立持仓、恢复与交收', () => {
-  it('两个方向均可持仓，不能互相平仓，手动清除只操作指定方向', () => {
+function manualEntry(engine: FusionStrategyEngine, side: 'FWD' | 'REV', symbol = ETF, price = 1) {
+  return engine.recordManualEntry({
+    symbol, name: symbol, side, tradeDate: TODAY, minuteIndex: 30, price, nowMs: BASE_TS,
+  });
+}
+
+describe('正反 T 互斥、恢复与交收', () => {
+  it('持仓中的反向信号既不立即开仓也不排队，正 T 退出后双方共用冻结状态', () => {
     const engine = new FusionStrategyEngine();
     const bars = twoSignals();
-    const events = replay(engine, bars, 29, 60);
-    expect(events.map((e) => [e.eventType, e.minuteIndex, e.fusionMeta?.tradeSide])).toEqual([
-      ['FUSION_BUY', 30, 'FWD'], ['FUSION_SELL', 60, 'REV'],
+    expect(replay(engine, bars, 29, 60)).toMatchObject([
+      { minuteIndex: 30, eventType: 'FUSION_BUY', fusionMeta: { tradeSide: 'FWD', isEntry: true } },
     ]);
     const states = poll(engine, bars, 60).symbolStates[ETF].bySide!;
     expect(states.FWD).toMatchObject({ inPosition: true, availShares: 1, frozenShares: 1 });
-    expect(states.REV).toMatchObject({ inPosition: true, availShares: 0, frozenShares: 0 });
+    expect(states.REV).toMatchObject({ inPosition: false, entryBlocked: true });
+    expect(engine.getPositions().some((row) => row.tracking?.order)).toBe(false);
 
     const restored = new FusionStrategyEngine();
     restored.hydrate(TODAY, structuredClone(engine.getPositions()), []);
-    restored.clearPosition(ETF, BASE_TS, 'FWD');
-    expect(restored.getPositions().find((p) => p.side === 'REV')?.status).toBe('OPEN');
-    expect(restored.getPositions().find((p) => p.side === 'FWD')?.status).toBe('CLOSED');
-    const exit = replay(engine, bars, 61, 64);
-    expect(exit).toHaveLength(1);
-    expect(exit[0].fusionMeta).toMatchObject({ tradeSide: 'FWD', isEntry: false, exitReason: 'ACT15_T2_VWAP_BREAK' });
-    expect(engine.getPositions().find((p) => p.side === 'REV')?.status).toBe('OPEN');
+    expect(replay(restored, bars, 61, 64)).toMatchObject([{
+      minuteIndex: 64, fusionMeta: { tradeSide: 'FWD', isEntry: false, exitReason: 'ACT15_T2_VWAP_BREAK' },
+    }]);
+    const closed = poll(restored, bars, 64).symbolStates[ETF].bySide!;
+    for (const state of [closed.FWD, closed.REV]) {
+      expect(state).toMatchObject({ inPosition: false, availShares: 0, frozenShares: 1 });
+    }
   });
 
-  it('清除已成交的正 T 不返还当日开仓名额', () => {
+  it.each(['FWD', 'REV'] as const)('持有 %s 时不能登记另一方向，纠价不增加持仓', (side) => {
+    const engine = new FusionStrategyEngine();
+    const other = side === 'FWD' ? 'REV' : 'FWD';
+    manualEntry(engine, side);
+    const before = engine.getPositions();
+    expect(() => manualEntry(engine, other)).toThrow();
+    expect(engine.getPositions()).toEqual(before);
+    const corrected = manualEntry(engine, side, ETF, 1.002);
+    expect(corrected).toMatchObject({ side, status: 'OPEN', entryPrice: 1.002 });
+    expect(engine.getPositions().filter((row) => row.status === 'OPEN')).toHaveLength(1);
+    expect(corrected.availShares).toBe(side === 'FWD' ? 1 : 0);
+    expect(corrected.frozenShares).toBe(side === 'FWD' ? 1 : 0);
+  });
+
+  it('恢复在途正 T 后仍不能手工卖开反 T，只有原委托可以在下一根成交', () => {
+    const before = new FusionStrategyEngine();
+    const bars = buildEntrySignalBars(30);
+    poll(before, bars, 29);
+    const engine = new FusionStrategyEngine();
+    engine.hydrate(TODAY, structuredClone(before.getPositions()), []);
+    expect(() => manualEntry(engine, 'REV')).toThrow();
+    expect(poll(engine, bars, 30).triggeredEvents).toMatchObject([
+      { minuteIndex: 30, fusionMeta: { tradeSide: 'FWD', isEntry: true } },
+    ]);
+  });
+
+  it('旧版两笔冲突的在途开仓按同一规则恢复，不受数据库行顺序影响', () => {
+    const positive = new FusionStrategyEngine();
+    const negative = new FusionStrategyEngine();
+    const bars = buildEntrySignalBars(30);
+    poll(positive, bars, 29);
+    poll(negative, buildReverseSignalBars(30), 29);
+    const orders = [...positive.getPositions(), ...negative.getPositions()]
+      .filter((r) => r.tracking?.order);
+    expect(orders).toHaveLength(2);
+    for (const sequence of [orders, [...orders].reverse()]) {
+      const restored = new FusionStrategyEngine();
+      restored.hydrate(TODAY, sequence, []);
+      expect(restored.getPositions().some((r) => r.tracking?.order)).toBe(false);
+      expect(poll(restored, bars, 30).triggeredEvents).toHaveLength(0);
+    }
+  });
+
+  it('反 T 已卖出时，正 T 的开仓信号被拦截；买回后仍冻结', () => {
+    const engine = new FusionStrategyEngine();
+    const bars = twoSignals();
+    for (let t = 29; t <= 58; t++) patchBar(bars, t, { price: 0.995 });
+    for (let t = 59; t <= 64; t++) patchBar(bars, t, { price: 1.005 });
+    expect(replay(engine, bars, 29, 64)).toMatchObject([
+      { minuteIndex: 30, fusionMeta: { tradeSide: 'REV', isEntry: true } },
+      { minuteIndex: 64, fusionMeta: { tradeSide: 'REV', isEntry: false } },
+    ]);
+    const state = poll(engine, bars, 64).symbolStates[ETF];
+    expect(state.bySide?.FWD).toMatchObject({ inPosition: false, entryBlocked: true, availShares: 0 });
+  });
+
+  it('不同 ETF 之间不共享额度和底仓，重启后仍可同时跟踪相反方向', () => {
+    const before = new FusionStrategyEngine();
+    const other = '159915.SZ';
+    const fwd = buildEntrySignalBars(31);
+    const rev = buildReverseSignalBars(31);
+    poll(before, fwd, 29);
+    poll(before, rev, 29, { symbol: other });
+    expect(before.getPositions().filter((row) => row.tracking?.order)).toHaveLength(2);
+    const engine = new FusionStrategyEngine();
+    engine.hydrate(TODAY, structuredClone(before.getPositions()), []);
+    expect(poll(engine, fwd, 30).triggeredEvents).toMatchObject([
+      { symbol: ETF, fusionMeta: { tradeSide: 'FWD', isEntry: true } },
+    ]);
+    expect(poll(engine, rev, 30, { symbol: other }).triggeredEvents).toMatchObject([
+      { symbol: other, fusionMeta: { tradeSide: 'REV', isEntry: true } },
+    ]);
+    engine.clearPosition(ETF, BASE_TS, 'FWD');
+    expect(poll(engine, rev, 31, { symbol: other }).symbolStates[other].bySide!.REV)
+      .toMatchObject({ inPosition: true, availShares: 0, frozenShares: 0 });
+  });
+
+  it('旧版双持仓水合后只允许退出，不能在仍有反 T 时开新正 T', () => {
+    const engine = new FusionStrategyEngine();
+    // 从两个旧账本分别取出未平交易，模拟升级前已发生的重叠。
+    const fwd = manualEntry(new FusionStrategyEngine(), 'FWD', ETF, 1.03);
+    const rev = manualEntry(new FusionStrategyEngine(), 'REV');
+    engine.hydrate(NEXT, [fwd, rev], []);
+    const bars = buildEntrySignalBars(33);
+    // 次日首分钟触发正 T 止损，反 T 则要到索引 29 才开始连续站上均价。
+    const events = replay(engine, bars, 0, 30, { date: NEXT });
+    expect(events).toMatchObject([
+      { minuteIndex: 1, fusionMeta: { tradeSide: 'FWD', isEntry: false, exitReason: 'STOP_LOSS' } },
+    ]);
+    expect(engine.getPositions().filter((p) => p.status === 'OPEN')).toMatchObject([{ side: 'REV' }]);
+    expect(engine.getPositions().some((p) => p.tracking?.order)).toBe(false);
+    patchBar(bars, 31, { price: 1.025 });
+    expect(replay(engine, bars, 31, 32, { date: NEXT })).toMatchObject([
+      { minuteIndex: 32, fusionMeta: { tradeSide: 'REV', isEntry: false, exitReason: 'REV_STOP_LOSS' } },
+    ]);
+    expect(engine.getPositions().some((p) => p.status === 'OPEN')).toBe(false);
+  });
+
+  it.each(['FWD', 'REV'] as const)('手动确认 %s 当天已经平仓，双方在重启后都不能再开仓', (side) => {
+    const engine = new FusionStrategyEngine();
+    manualEntry(engine, side);
+    const closed = engine.clearPosition(ETF, BASE_TS + 1_000, side);
+    expect(closed).toMatchObject({ status: 'CLOSED', availShares: 0, frozenShares: 1 });
+    const restarted = new FusionStrategyEngine();
+    restarted.hydrate(TODAY, structuredClone(engine.getPositions()), []);
+    expect(replay(restarted, twoSignals(), 31, 61)).toHaveLength(0);
+    expect(() => manualEntry(restarted, side === 'FWD' ? 'REV' : 'FWD')).toThrow();
+  });
+
+  it.each(['FWD', 'REV'] as const)('切日后首根线之前解除 %s 的共享冻结展示，但不提前推进持仓', (side) => {
+    const engine = new FusionStrategyEngine();
+    manualEntry(engine, side);
+    engine.clearPosition(ETF, BASE_TS + 1_000, side);
+    const previous = engine.getPositions();
+    const timestampMs = Date.parse(NEXT + 'T09:30:00+08:00');
+    const beforeFirstBar = engine.evaluate({
+      mode: 'LIVE', tradeDate: NEXT, globalStale: false, timestampMs,
+      phase: getMarketPhase(timestampMs, new Set([NEXT])),
+      marketContext: NEUTRAL,
+      symbols: [{
+        symbol: ETF, name: ETF, enabled: true, snapshotValid: true, price: 1, prevClose: 1,
+        minuteIndex: 0, cumVolume: 0, cumTurnover: 0, todayBars: [],
+      }],
+    });
+    expect(beforeFirstBar.triggeredEvents).toHaveLength(0);
+    expect(beforeFirstBar.changedPositions).toHaveLength(0);
+    expect(engine.getPositions()).toEqual(previous);
+    const sides = beforeFirstBar.symbolStates[ETF].bySide!;
+    for (const state of [sides.FWD, sides.REV]) {
+      expect(state).toMatchObject({
+        inPosition: false, entryBlocked: false, availShares: 1, frozenShares: 0,
+        entriesToday: 0, revEntriesToday: 0,
+      });
+      expect(state?.statusHint).not.toContain('冻结');
+    }
+    poll(engine, flat(), 0, { date: NEXT });
+    expect(engine.getPositions().find((row) => row.side === side)).toMatchObject({
+      settlementDate: NEXT, availShares: 1, frozenShares: 0, lastEvalMinuteIndex: 0,
+    });
+  });
+
+  it('明确忽略未实际成交的正 T，恢复底仓供反 T 使用，但不返还正 T 当日名额', () => {
+    const engine = new FusionStrategyEngine();
+    const bars = twoSignals();
+    expect(replay(engine, bars, 29, 30)).toHaveLength(1);
+    expect(engine.clearPosition(ETF, BASE_TS + 1_000, 'FWD', true)).toMatchObject({
+      status: 'CLOSED', availShares: 1, frozenShares: 0, entriesTodayCount: 1,
+    });
+    const restored = new FusionStrategyEngine();
+    restored.hydrate(TODAY, structuredClone(engine.getPositions()), []);
+    expect(replay(restored, bars, 31, 60)).toMatchObject([{
+      minuteIndex: 60, fusionMeta: { tradeSide: 'REV', isEntry: true },
+    }]);
+  });
+
+  it('忽略正 T 后仍不能重新开同向交易', () => {
     const engine = new FusionStrategyEngine();
     const bars = twoSignals('FWD');
     expect(replay(engine, bars, 29, 30)).toHaveLength(1);
-    engine.clearPosition(ETF, BASE_TS, 'FWD');
+    engine.clearPosition(ETF, BASE_TS, 'FWD', true);
     expect(replay(engine, bars, 31, 60)).toHaveLength(0);
   });
 
-  it('反 T 次日回补后本方向冻结，无法借用正 T 的底仓再卖出', () => {
+  it('反 T 次日回补后冻结，双方都须等待下一交易日', () => {
     const engine = new FusionStrategyEngine();
     expect(replay(engine, buildReverseSignalBars(30), 29, 30)).toHaveLength(1);
-    const day = buildReverseSignalBars(31);
+    const day = twoSignals();
     for (let t = 0; t <= 10; t++) patchBar(day, t, { price: 1.005 });
-    const events = replay(engine, day, 0, 31, { date: NEXT });
+    const events = replay(engine, day, 0, 61, { date: NEXT });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ minuteIndex: 11, fusionMeta: { tradeSide: 'REV', exitReason: 'REV_RECLAIM_VWAP' } });
-    expect(poll(engine, day, 31, { date: NEXT }).symbolStates[ETF].bySide!.REV)
-      .toMatchObject({ inPosition: false, availShares: 0, frozenShares: 1 });
+    const closed = poll(engine, day, 61, { date: NEXT }).symbolStates[ETF].bySide!;
+    for (const state of [closed.FWD, closed.REV]) {
+      expect(state).toMatchObject({ inPosition: false, availShares: 0, frozenShares: 1 });
+    }
+    const restored = new FusionStrategyEngine();
+    restored.hydrate('2026-12-29', structuredClone(engine.getPositions()), []);
+    expect(replay(restored, buildEntrySignalBars(30), 29, 30, { date: '2026-12-29' }))
+      .toMatchObject([{ minuteIndex: 30, fusionMeta: { isEntry: true, tradeSide: 'FWD' } }]);
   });
 });
 
-describe('独立平仓计时与撮合', () => {
+describe('平仓计时与撮合', () => {
   it.each(['FWD', 'REV'] as const)('%s 均价线连续 5 根且满 15 分钟才触发', (side) => {
     const bars = side === 'FWD' ? buildEntrySignalBars(46) : buildReverseSignalBars(46);
     for (let k = 31; k <= 46; k++) patchBar(bars, k, { price: side === 'FWD' ? 0.996 : 1.004 });
@@ -600,7 +768,7 @@ describe('独立平仓计时与撮合', () => {
   });
 });
 
-describe('独立引擎的会话边界与兼容性', () => {
+describe('互斥引擎的会话边界与兼容性', () => {
   function signalAt(at: number) {
     const amounts = Array.from({ length: 240 }, (_, t) => {
       if (t >= at - 9 && t <= at - 5) return 50;
@@ -639,30 +807,29 @@ describe('独立引擎的会话边界与兼容性', () => {
     expect(poll(engine, bars, 38).triggeredEvents).toHaveLength(0);
   });
 
-  it('隔夜正 T 平仓后还能用成交分钟的收盘信号开第二天的新正 T', () => {
+  it.each(['FWD', 'REV'] as const)('隔夜正 T 平仓后用成交分钟的新信号开 %s，下一分钟才成交', (side) => {
     const engine = new FusionStrategyEngine();
     replay(engine, buildEntrySignalBars(30), 29, 30);
-    const next = buildEntrySignalBars(30);
+    const next = side === 'FWD' ? buildEntrySignalBars(30) : buildReverseSignalBars(30);
     for (let t = 24; t <= 28; t++) patchBar(next, t, { price: 0.997 });
     const events = replay(engine, next, 0, 30, { date: NEXT });
-    const entries = events.filter((e) => e.fusionMeta?.tradeSide === 'FWD');
-    expect(entries.map((e) => [e.minuteIndex, e.fusionMeta?.isEntry, e.fusionMeta?.signalMinuteIndex]))
-      .toEqual([[29, false, 28], [30, true, 29]]);
-    expect(events.filter((e) => e.fusionMeta?.tradeSide === 'REV')).toMatchObject([
-      { minuteIndex: 29, fusionMeta: { isEntry: true, signalMinuteIndex: 28 } },
+    expect(events).toMatchObject([
+      { minuteIndex: 29, fusionMeta: { tradeSide: 'FWD', isEntry: false, signalMinuteIndex: 28 } },
+      { minuteIndex: 30, fusionMeta: { tradeSide: side, isEntry: true, signalMinuteIndex: 29 } },
     ]);
   });
 
-  it('正 T 平仓与反 T 开仓可在同一分钟分别产生成交', () => {
+  it('正 T 止损待成交阶段不接受反 T 卖开；平仓后不能以同一份冻结底仓再开', () => {
     const engine = new FusionStrategyEngine();
     const bars = twoSignals();
-    // 正 T 于 59 硬止损，同时反 T 于 59 出现卖开机会。
     patchBar(bars, 59, { price: 0.985 });
     patchBar(bars, 60, { price: 0.986 });
-    const events = replay(engine, bars, 29, 60).filter((e) => e.minuteIndex === 60);
-    expect(events).toHaveLength(2);
-    expect(events.every((e) => e.eventType === 'FUSION_SELL')).toBe(true);
-    expect(new Set(events.map((e) => e.fusionMeta?.tradeSide))).toEqual(new Set(['FWD', 'REV']));
-    expect(new Set(events.map((e) => e.ruleKey)).size).toBe(2);
+    const events = replay(engine, bars, 29, 64);
+    expect(events).toMatchObject([
+      { minuteIndex: 30, eventType: 'FUSION_BUY', fusionMeta: { tradeSide: 'FWD', isEntry: true } },
+      { minuteIndex: 60, eventType: 'FUSION_SELL', fusionMeta: { tradeSide: 'FWD', isEntry: false, exitReason: 'STOP_LOSS' } },
+    ]);
+    expect(engine.getPositions().some((row) => row.tracking?.order)).toBe(false);
+    expect(() => manualEntry(engine, 'REV')).toThrow();
   });
 });

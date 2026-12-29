@@ -1,4 +1,4 @@
-/** 已闭合分钟产生信号，下一分钟起模拟成交。各方向独立交收，无下单接口。 */
+/** 已闭合分钟产生信号，下一分钟起模拟成交。同一 ETF 正反 T 共用一份底仓，无下单接口。 */
 import { dayExtreme, exitSignal, makeProbes, minuteVolume } from './fusionPosition';
 import { isAShareStockSymbol, isExchangeFundSymbol } from '../shared/constants';
 import type {
@@ -146,7 +146,7 @@ export interface FusionSymbolEvaluationInput {
   readonly cumVolume: number | null;
   readonly cumTurnover: number | null;
   readonly todayBars: readonly FusionBarPoint[];
-  /** 旧调用方兼容字段。独立版固定关闭 MA60 过滤。 */
+  /** 旧调用方兼容字段。fusion-12.28 固定关闭 MA60 过滤。 */
   readonly revBlockedByMa60?: boolean;
 }
 
@@ -169,11 +169,11 @@ export interface FusionEvaluationBatchResult {
   readonly symbolStates: Record<string, FusionSymbolLiveState>;
 }
 
-/** 按标的类别自动解析适用的做 T 策略（ETF 双 T 独立 / 个股纯正 T / 其余不适用） */
+/** 按标的类别自动解析适用的做 T 策略（ETF 双 T 互斥 / 个股纯正 T / 其余不适用） */
 export function resolveFusionSymbolStrategy(symbol: string | null | undefined): FusionStrategyId | null {
   if (!symbol) return null;
   const normalized = symbol.trim().toUpperCase();
-  if (isExchangeFundSymbol(normalized)) return 'fusion-12.28';
+  if (isExchangeFundSymbol(normalized)) return 'fusion-12.28-mutex';
   if (isAShareStockSymbol(normalized)) return 'stock_4249';
   return null;
 }
@@ -195,7 +195,7 @@ export function getFusionSignalTitle(
       typeof meta.isEntry === 'boolean' ? meta.isEntry : eventType === 'FUSION_SELL';
     return isRevOpen ? 'ETF反T卖开' : 'ETF反T买回';
   }
-  if (meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249') {
+  if (meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'fusion-12.28-mutex' || meta?.strategyId === 'stock_4249') {
     return eventType === 'FUSION_BUY' ? '正T买入' : '正T卖出';
   }
   return eventType === 'FUSION_BUY' ? '做T买入' : '做T卖出';
@@ -826,6 +826,27 @@ function positionKey(symbol: string, side: FusionTradeSide): string {
   return symbol.trim().toUpperCase() + ':' + side;
 }
 
+// 老版本按方向存行。两行代表对同一份底仓的约束，不能相加。
+// 已持仓的一侧负责退出，空仓时任一侧冻结都会占用这份共享底仓。
+function entryRestriction(
+  rows: readonly FusionPositionRow[], side: FusionTradeSide, date: string | null
+): string | null {
+  for (const r of rows) {
+    const direction = r.side === 'FWD' ? '正T' : '反T';
+    if (r.status === 'OPEN') return direction + '持仓中，正反T互斥';
+    if (r.tracking?.order?.date === date) return direction + '等待模拟开仓';
+  }
+  for (const r of rows) {
+    if (r.availShares < 1 && (!date || !r.settlementDate || r.settlementDate >= date)) {
+      return '共享底仓T+1冻结';
+    }
+    if (r.entriesTodayDate === date && (side === 'FWD' ? r.entriesTodayCount : r.revEntriesTodayCount) > 0) {
+      return '本方向今日已开仓';
+    }
+  }
+  return null;
+}
+
 export class FusionStrategyEngine {
   private config: FusionStrategyConfig;
   private readonly positions = new Map<string, FusionPositionRow>();
@@ -874,6 +895,14 @@ export class FusionStrategyEngine {
       }
       this.positions.set(positionKey(row.symbol, row.side), row);
     }
+    // 升级前的实有双仓仍逐侧退出。冲突的未成交开仓指令不再执行。
+    const conflicting: FusionPositionRow[] = [];
+    for (const row of this.positions.values()) {
+      if (!row.tracking?.order) continue;
+      const other = this.positions.get(positionKey(row.symbol, row.side === 'FWD' ? 'REV' : 'FWD'));
+      if (other?.status === 'OPEN' || other?.tracking?.order) conflicting.push(row);
+    }
+    for (const row of conflicting) delete row.tracking!.order;
   }
 
   getHydratedTradeDate(): string | null {
@@ -884,9 +913,9 @@ export class FusionStrategyEngine {
     return structuredClone([...this.positions.values()]);
   }
 
-  clearPosition(symbol: string, now: number, side?: FusionTradeSide): FusionPositionRow {
+  clearPosition(symbol: string, now: number, side?: FusionTradeSide, discardEntry = false): FusionPositionRow {
     const sym = symbol.trim().toUpperCase();
-    if (!side && this.positions.has(positionKey(sym, 'REV'))) this.clearPosition(sym, now, 'REV');
+    if (!side && this.positions.has(positionKey(sym, 'REV'))) this.clearPosition(sym, now, 'REV', discardEntry);
     const key = positionKey(sym, side ?? 'FWD');
     const old = this.positions.get(key);
     const row = createEmptyPosition(sym, old?.name ?? sym, now, old?.settlementDate);
@@ -897,8 +926,14 @@ export class FusionStrategyEngine {
       row.revEntriesTodayCount = old.revEntriesTodayCount;
       row.lastEvalDate = old.lastEvalDate;
       row.lastEvalMinuteIndex = old.lastEvalMinuteIndex;
-      // 清除未成交跟踪不能解冻已完成交易的份额。
-      if (old.status === 'CLOSED') {
+      // 弹窗“忽略”表示实际未开仓。手动确认平仓仍须执行 T+1。
+      if (old.status === 'OPEN' && !discardEntry && isExchangeFundSymbol(sym)) {
+        const date = this.hydratedTradeDate ?? old.settlementDate;
+        const frozen = old.side === 'REV' || old.entryDate === date;
+        row.settlementDate = date;
+        row.availShares = frozen ? 0 : 1;
+        row.frozenShares = frozen ? 1 : 0;
+      } else if (old.status === 'CLOSED') {
         row.availShares = old.availShares;
         row.frozenShares = old.frozenShares;
       }
@@ -914,9 +949,22 @@ export class FusionStrategyEngine {
   }): FusionPositionRow {
     const symbol = params.symbol.trim().toUpperCase();
     const side = isExchangeFundSymbol(symbol) && params.side === 'REV' ? 'REV' : 'FWD';
+    const key = positionKey(symbol, side);
+    const existing = this.positions.get(key);
+    if (isExchangeFundSymbol(symbol)) {
+      if (existing?.status === 'OPEN') {
+        // 纠价不重置跨日计时、交收进度或已产生的平仓指令。
+        existing.entryPrice = params.price;
+        existing.updatedAt = params.nowMs;
+        return structuredClone(existing);
+      }
+      const book = [...this.positions.values()].filter((item) => item.symbol === symbol);
+      const blocked = entryRestriction(book, side, params.tradeDate);
+      if (blocked) throw new Error(blocked);
+      if (side === 'REV' && !this.config.etfReverseEnabled) throw new Error('ETF反T卖开已关闭');
+    }
     const row = openRow(symbol, params.name, params.tradeDate, params.minuteIndex ?? 0,
       params.price, side, params.nowMs);
-    const key = positionKey(symbol, side);
     this.positions.set(key, row);
     this.lastSignal.set(key, { action: side === 'REV' ? 'SELL' : 'BUY', reason: '手动登记' });
     return structuredClone(row);
@@ -935,14 +983,14 @@ export class FusionStrategyEngine {
     this.triggeredRuleKeys.add(ruleKey);
     const meta: FusionAlertMeta = {
       action: buy ? 'BUY' : 'SELL', preset: this.config.preset, strategyId: f.strategyId,
-      tradeSide: side, isEntry, targetWeight: f.strategyId === 'fusion-12.28' ? 0.3 : undefined,
+      tradeSide: side, isEntry, targetWeight: f.strategyId === 'fusion-12.28-mutex' ? 0.3 : undefined,
       signalDate: signal.date, signalMinuteIndex: signal.minute,
       triggerPrice: f.bar.price, vwap: Number.isFinite(f.vwap) ? f.vwap : null,
       etfRoll5: f.ratios.get(f.bar.minuteIndex) ?? null,
       mktProjJumpYi5: f.market.mktProjJumpYi5, spreadPct: f.market.spreadPct,
       exitReason: reason, entryPrice: row.entryPrice, unrealizedPct: returnPct(row, f.bar.price),
       stopLossPrice: stopPrice(row), limitBlocked: false, ruleSummary: summary,
-      invalidation: isEntry ? '按分钟收盘判断退出，下一可成交分钟模拟平仓' : '本方向已平仓，另一方向独立跟踪',
+      invalidation: isEntry ? '按分钟收盘判断退出，下一可成交分钟模拟平仓' : '已模拟平仓，再开仓需有可卖底仓和当日名额',
     };
     const eventType = buy ? 'FUSION_BUY' : 'FUSION_SELL';
     this.lastSignal.set(key, { action: meta.action, reason: summary });
@@ -955,7 +1003,9 @@ export class FusionStrategyEngine {
     });
   }
 
-  private advance(row: FusionPositionRow, f: Frame, events: AlertEventInput[], latest: boolean): void {
+  private advance(
+    row: FusionPositionRow, book: readonly FusionPositionRow[], f: Frame, events: AlertEventInput[]
+  ): void {
     const { date, bar, bars, asset, now } = f;
     const { side, symbol } = row;
     const rev = side === 'REV';
@@ -965,7 +1015,8 @@ export class FusionStrategyEngine {
     if (state.order) {
       const order = state.order;
       delete state.order;
-      if (enabled && order.date === date && t === order.minute + 1 && tradable(f, !rev)) {
+      if (enabled && order.date === date && t === order.minute + 1 &&
+          !entryRestriction(book, side, date) && tradable(f, !rev)) {
         Object.assign(row, openRow(symbol, asset.name, date, t, bar.price, side, now, bars));
         this.notify(f, row, order, null, order.summary, events);
         return; // 成交分钟不再检查本方向退出。
@@ -995,16 +1046,20 @@ export class FusionStrategyEngine {
         return;
       }
     }
+  }
 
-    // 隔日平仓后允许用该分钟重新判断，仍受本方向 T+1 和当日名额约束。
-    const used = rev ? row.revEntriesTodayCount : row.entriesTodayCount;
-    if (!latest || !enabled || used > 0 || row.availShares < 1) return;
+  private considerEntry(row: FusionPositionRow, book: readonly FusionPositionRow[], f: Frame): void {
+    const { date, bar } = f;
+    const t = bar.minuteIndex;
+    const { symbol, side } = row;
+    const rev = side === 'REV';
+    if ((rev && !this.config.etfReverseEnabled) || entryRestriction(book, side, date)) return;
     const summary = entrySummary(f, rev);
     if (!summary) return;
     const oldKey = 'FUSION:' + symbol + (rev ? ':REV_SELL:' : ':BUY:') + date + ':E1';
     if (this.triggeredRuleKeys.has(oldKey) ||
       this.triggeredRuleKeys.has('FUSION:' + positionKey(symbol, side) + ':OPEN:' + date + ':' + (t + 1))) return;
-    row.tracking!.order = { date, minute: t, summary };
+    (row.tracking ??= {}).order = { date, minute: t, summary };
   }
 
   private view(
@@ -1055,7 +1110,7 @@ export class FusionStrategyEngine {
     for (const asset of input.symbols) {
       const symbol = asset.symbol.trim().toUpperCase();
       const strategyId = resolveFusionSymbolStrategy(symbol);
-      const sides: FusionTradeSide[] = strategyId === 'fusion-12.28' ? ['FWD', 'REV'] : ['FWD'];
+      const sides: FusionTradeSide[] = strategyId === 'fusion-12.28-mutex' ? ['FWD', 'REV'] : ['FWD'];
       const bySide: Partial<Record<FusionTradeSide, FusionSymbolLiveState>> = {};
       const latest = asset.todayBars.at(-1);
       const ratios = computeEtfRoll5Series(asset.todayBars);
@@ -1067,47 +1122,75 @@ export class FusionStrategyEngine {
         (input.phase !== 'LUNCH_BREAK' || latest.minuteIndex === 119) &&
         (input.phase !== 'POST_MARKET' || latest.minuteIndex === 239);
 
-      for (const side of sides) {
-        const key = positionKey(symbol, side);
-        const existing = this.positions.get(key);
-        const row = existing ?? createEmptyPosition(symbol, asset.name, input.timestampMs, date);
+      const book = sides.map((side) => {
+        const row = this.positions.get(positionKey(symbol, side)) ??
+          createEmptyPosition(symbol, asset.name, input.timestampMs, date);
         row.side = side;
-        if (canEvaluate && date && strategyId && latest && latest.minuteIndex >= 0 && latest.minuteIndex < 240 &&
-            (!row.lastEvalDate || row.lastEvalDate <= date)) {
-          const last = row.lastEvalDate === date ? row.lastEvalMinuteIndex ?? -1 : -1;
-          if (latest.minuteIndex > last) {
-            settle(row, date);
-            // 断线恢复时按顺序补算持仓和在途委托。缺少历史大盘上下文时禁用对应判断。
-            const from = row.status === 'OPEN' || row.tracking?.order ? last + 1 : latest.minuteIndex;
-            for (let k = from; k <= latest.minuteIndex; k++) {
-              const bar = bars.get(k);
-              if (!bar) continue;
-              const current = k === latest.minuteIndex;
-              const market = input.marketAt?.(k) ?? (current ? input.marketContext : {
-                ...input.marketContext, mktCumSlope5d: null, mktProjJumpYi5: null,
-              });
-              this.advance(row, {
-                date, bar, bars, vwap: readVwap(bar), ratios, market, asset, strategyId,
-                now: input.timestampMs, forceFinal: !!input.forceFinal,
-              }, triggeredEvents, current);
-              row.lastEvalDate = date;
-              row.lastEvalMinuteIndex = k;
-              row.updatedAt = input.timestampMs;
-            }
-            if (existing || row.tracking?.order || row.status === 'OPEN') {
-              this.positions.set(key, row);
-              changedPositions.push(structuredClone(row));
-            }
+        return row;
+      });
+      const processed = new Set<FusionPositionRow>();
+      if (canEvaluate && date && strategyId && latest && latest.minuteIndex >= 0 && latest.minuteIndex < 240 &&
+          book.every((r) => !r.lastEvalDate || r.lastEvalDate <= date)) {
+        const lastMinute = (r: FusionPositionRow) => r.lastEvalDate === date ? r.lastEvalMinuteIndex ?? -1 : -1;
+        for (const row of book) settle(row, date);
+        // 同分钟先完成交收和两侧的在途成交，再检查新信号。隔夜正T卖出后
+        // 可以用剩下的一份底仓，反T隔夜回补后则必须等次日解冻。
+        const from = Math.min(...book.map((r) =>
+          r.status === 'OPEN' || r.tracking?.order ? lastMinute(r) + 1 : latest.minuteIndex));
+        for (let k = from; k <= latest.minuteIndex; k++) {
+          const bar = bars.get(k);
+          if (!bar) continue;
+          const current = k === latest.minuteIndex;
+          const market = input.marketAt?.(k) ?? (current ? input.marketContext : {
+            ...input.marketContext, mktCumSlope5d: null, mktProjJumpYi5: null,
+          });
+          const frame: Frame = {
+            date, bar, bars, vwap: readVwap(bar), ratios, market, asset, strategyId,
+            now: input.timestampMs, forceFinal: !!input.forceFinal,
+          };
+          const due = book.filter((row) => k > lastMinute(row));
+          for (const row of due) {
+            this.advance(row, book, frame, triggeredEvents);
+            row.lastEvalDate = date;
+            row.lastEvalMinuteIndex = k;
+            row.updatedAt = input.timestampMs;
+            processed.add(row);
+          }
+          // 被拦截的开仓不排队，也不用断线后的行情追开过去的信号。
+          if (current) for (const row of due) this.considerEntry(row, book, frame);
+        }
+      }
+      const frozen = book.some((row) => row.status === 'CLOSED' && row.availShares < 1 &&
+        (!date || !row.settlementDate || row.settlementDate >= date));
+      for (const row of book) {
+        const side = row.side;
+        const key = positionKey(symbol, side);
+        if (processed.has(row) && (this.positions.has(key) || row.tracking?.order || row.status === 'OPEN')) {
+          this.positions.set(key, row);
+          changedPositions.push(structuredClone(row));
+        }
+        // 交易日切换后、首根分钟线到达前也应展示已解冻份额。只读展示不推进持仓时钟。
+        const displayRow = date && row.settlementDate && row.settlementDate < date && row.status === 'CLOSED'
+          ? { ...row, tracking: undefined, availShares: row.availShares + row.frozenShares, frozenShares: 0 }
+          : row;
+        const view = this.view(displayRow, asset, date, strategyId, Number.isFinite(vwap) ? vwap : null, ratio);
+        if (strategyId === 'fusion-12.28-mutex' && !view.inPosition) {
+          const block = entryRestriction(book, side, date);
+          view.entryBlocked = !!block || (side === 'REV' && !this.config.etfReverseEnabled);
+          if (view.enabled && block && !displayRow.tracking?.order) view.statusHint = block;
+          if (frozen) {
+            view.availShares = 0;
+            view.frozenShares = 1;
           }
         }
-        bySide[side] = this.view(row, asset, date, strategyId, Number.isFinite(vwap) ? vwap : null, ratio);
+        bySide[side] = view;
       }
       const fwd = bySide.FWD!;
       const rev = bySide.REV;
-      const primary = !fwd.inPosition && rev?.inPosition ? rev : fwd;
+      const primary = rev && !fwd.inPosition && (rev.inPosition || book[1]?.tracking?.order) ? rev : fwd;
       symbolStates[symbol] = {
         ...primary, bySide, entriesToday: fwd.entriesToday, revEntriesToday: rev?.revEntriesToday ?? 0,
-        statusHint: rev?.inPosition && fwd.inPosition ? '正反T同时跟踪' : primary.statusHint,
+        statusHint: rev?.inPosition && fwd.inPosition ? '旧版双仓仅跟踪退出' : primary.statusHint,
       };
     }
     return { triggeredEvents, changedPositions, symbolStates };

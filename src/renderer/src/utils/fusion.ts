@@ -13,6 +13,20 @@ export function fusionSideState(
   return (state.positionSide ?? 'FWD') === side ? state : undefined;
 }
 
+/** 互斥只限制新登记。升级前遗留的持仓仍能按方向修正成本和清除。 */
+export function fusionEntryBlockHint(
+  state: FusionSymbolLiveState | null | undefined,
+  side: FusionTradeSide
+): string {
+  const leg = fusionSideState(state, side);
+  if (!state || leg?.inPosition || state.strategyId === 'stock_4249') return '';
+  if (leg?.entryBlocked) return leg.statusHint || '暂不可开仓';
+  if (fusionSideState(state, side === 'REV' ? 'FWD' : 'REV')?.inPosition) {
+    return '另一方向已有持仓，不能重复开仓';
+  }
+  return leg?.availShares === 0 ? '没有可卖底仓，暂不能开仓' : '';
+}
+
 export function fusionPositionBadge(
   state: FusionSymbolLiveState,
   side: FusionTradeSide,
@@ -40,7 +54,12 @@ export function fusionPositionBadge(
     };
   }
   const used = rev ? state.revEntriesToday : state.entriesToday;
-  const text = !state.enabled ? '已关闭' : state.availShares === 0 ? '已冻结' : used ? '今日已开' : '待机';
+  let text = '待机';
+  if (!state.enabled) text = '已关闭';
+  else if (state.availShares === 0 && (state.frozenShares || state.strategyId === 'stock_4249')) text = '已冻结';
+  else if (used) text = '今日已开';
+  else if (state.entryBlocked) text = '暂不可开';
+  else if (state.availShares === 0) text = '无底仓';
   return { title, tone: 'badge-muted', text: name + text };
 }
 
@@ -58,7 +77,9 @@ export function fusionAction(meta: FusionAlertMeta | null | undefined, type: 'FU
   const isEntry = meta?.isEntry ?? (isRev ? !isBuy : isBuy);
   const title = getFusionSignalTitle(meta, type);
   const short = `${isBuy ? 'B' : 'S'}·${isRev ? '反' : '正'}${isEntry ? '开' : '平'}`;
-  const simulatedFill = !meta?.limitBlocked && (meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249');
+  const simulatedFill = !meta?.limitBlocked && (
+    meta?.strategyId === 'fusion-12.28-mutex' || meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249'
+  );
   const weight = meta?.targetWeight == null ? '' : `目标 ${Math.round(meta.targetWeight * 100)}%`;
   return { isBuy, isRev, isEntry, title, side, short, simulatedFill, weight };
 }

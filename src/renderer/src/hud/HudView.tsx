@@ -649,7 +649,9 @@ export function HudContent({
                         {(['FWD', 'REV'] as const).map((side) => {
                           const live = market?.fusion?.symbolStates[item.symbol.toUpperCase()];
                           const leg = fusionSideState(live, side);
-                          if (!leg?.enabled || !(leg.inPosition || leg.pendingExitReason || leg.availShares === 0)) return null;
+                          if (!leg) return null;
+                          const existingEtf = leg.inPosition && leg.strategyId === 'fusion-12.28-mutex';
+                          if (!existingEtf && (!leg.enabled || !(leg.inPosition || leg.pendingExitReason || leg.availShares === 0))) return null;
                           const badge = fusionPositionBadge(leg, side, item.symbol);
                           return (
                             <span key={side} className={`badge badge-compact ${badge.tone}`} title={badge.title}>

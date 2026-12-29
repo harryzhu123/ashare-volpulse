@@ -78,8 +78,8 @@ const api: PreloadApi = {
     ipcRenderer.invoke(IPC_CHANNELS.ALERT_SIMULATE, direction, symbol),
 
   getFusionPositions: () => ipcRenderer.invoke(IPC_CHANNELS.FUSION_GET_POSITIONS),
-  clearFusionPosition: (symbol: string, side?: FusionTradeSide) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FUSION_CLEAR_POSITION, symbol, side),
+  clearFusionPosition: (symbol: string, side?: FusionTradeSide, discardEntry?: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FUSION_CLEAR_POSITION, symbol, side, discardEntry),
   recordManualFusionEntry: (symbol: string, price: number, side?: FusionTradeSide) =>
     ipcRenderer.invoke(IPC_CHANNELS.FUSION_RECORD_MANUAL_ENTRY, symbol, price, side),
   simulateFusionAlert: (action: 'BUY' | 'SELL', symbol?: string, side?: FusionTradeSide) =>

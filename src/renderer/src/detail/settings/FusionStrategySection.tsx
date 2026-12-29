@@ -12,7 +12,7 @@ export interface FusionStrategySectionProps {
   onApplyMonitorPatch: (patch: Partial<MonitorConfig>) => Promise<void>;
 }
 
-/** ETF 正反 T 独立跟踪，个股只做正 T。 */
+/** ETF 正反 T 互斥，个股只做正 T。 */
 export function FusionStrategySection({
   monitorConfig,
   savingMonitor,
@@ -54,7 +54,7 @@ export function FusionStrategySection({
       <h2 className="panel-title">
         <span>做 T 实时策略与置顶弹窗</span>
         <span className="badge badge-compact badge-flat">
-          fusion-12.28
+          fusion-12.28 互斥版
         </span>
       </h2>
 
@@ -62,7 +62,7 @@ export function FusionStrategySection({
         <div>
           <div className="setting-label">启用自选标的做 T 实时监控</div>
           <div className="setting-desc">
-            场内 ETF 独立跟踪正 T #4249 与反 T #258665。A 股个股保留原有买入条件，只按正 T #4249 跟踪卖点。信号按分钟收盘判断，最早在下一交易分钟模拟成交，<strong>不会自动下单</strong>。
+            场内 ETF 使用正 T #4249 与反 T #258665，每笔目标权重 30%。A 股个股保留原有买入条件，只按正 T #4249 跟踪卖点。信号按分钟收盘判断，最早在下一交易分钟模拟成交，<strong>不会自动下单</strong>。
           </div>
         </div>
         <label className="inline-check">
@@ -80,7 +80,7 @@ export function FusionStrategySection({
         <div>
           <div className="setting-label">ETF 启用反 T 卖开</div>
           <div className="setting-desc">
-            正 T 先买后卖，反 T 先卖已有底仓再买回。两个方向可同时持仓，各自每天最多开仓一次，分别按 30% 目标权重测算。每侧独立遵守 T+1，实际操作需核对可卖份额和现金。
+            正 T 先买后卖，反 T 先卖底仓再买回。同一只 ETF 的两个方向共用一份底仓，任一方向等待开仓成交或持仓时，均不能再开仓。按 T+1 规则，当日买入份额冻结，没有可卖底仓时暂停开仓。
           </div>
         </div>
         <label className="inline-check">

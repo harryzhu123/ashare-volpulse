@@ -1,6 +1,6 @@
 # `etf_dual_t_mutex` 正反 T 互斥联合策略说明与回测结果
 
-> 看板已采用 [fusion-12.28 独立版](etf-fusion-12-28-independent.md)。下文只记录旧版互斥策略及其历史回测，供复核旧脚本。
+> 看板已采用 [fusion-12.28 互斥版](etf-fusion-12-28-mutex.md)。下文只记录旧版互斥策略及其历史回测，供复核旧脚本。
 
 对应独立回测脚本：[`scripts/etf_dual_t_mutex.py`](../scripts/etf_dual_t_mutex.py)（复用同目录 [`scripts/fusion_high_avg_ref.py`](../scripts/fusion_high_avg_ref.py)）
 

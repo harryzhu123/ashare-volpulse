@@ -278,7 +278,8 @@ def trade_row(m: Market, pos: Position, signal: tuple[int, str] | None, fill: in
 
 
 def backtest(m: Market, *, mode: str = "independent", force_final: bool = False,
-             rules: ExitRules = ExitRules()) -> dict[str, Any]:
+             rules: ExitRules = ExitRules(),
+             rules_by_signal: dict[int, ExitRules] | None = None) -> dict[str, Any]:
     """按分钟先交收、再成交、最后判断信号。两个方向共用已实现净值，不共用冻结份额。"""
     if mode not in ("independent", "mutex"):
         raise ValueError(f"不支持的回放方式 {mode}")
@@ -305,7 +306,9 @@ def backtest(m: Market, *, mode: str = "independent", force_final: bool = False,
                     if m.valid[side][t]:
                         book.fill(side)
                         book.opened.add(side)
-                        book.position = Position(side, t, amount, m.p[t], t, t, rules=rules)
+                        # 开仓只尝试下一分钟。按信号分钟绑定本笔规则，跨日不变。
+                        selected = rules_by_signal.get(t - 1, rules) if rules_by_signal else rules
+                        book.position = Position(side, t, amount, m.p[t], t, t, rules=selected)
                         book.position.reset_day(m, day)
                         assert book.available + book.frozen == 1 + side
                     continue

@@ -64,6 +64,7 @@ import type {
   SymbolEnergySnapshot,
   WatchlistItemRow,
 } from '../../shared/types';
+import { resolveOpenPrice } from '../providers/openPrice';
 import type { AppDatabase } from '../storage/database';
 import {
   parseWatchlistAlertOverride,
@@ -531,6 +532,10 @@ export class DashboardStateBuilder {
         snapshotValid,
         price: snap?.price ?? null,
         prevClose: snap?.prevClose ?? null,
+        // 仅使用连续交易阶段的当日快照。换日时调度器清空并按交易日重载 todayAuctions。
+        openPrice: snapshotValid && snapMinute && snap.tradeDate === ctx.displayTradeDate
+          ? resolveOpenPrice(snap.open, this.store.todayAuctions.get(symbolState.symbol))
+          : null,
         minuteIndex,
         cumVolume: snap?.volumeShares ?? null,
         cumTurnover: snap?.turnover ?? null,

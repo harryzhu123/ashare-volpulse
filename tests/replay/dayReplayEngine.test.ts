@@ -116,6 +116,21 @@ describe('parseReplayArgs', () => {
 });
 
 describe('DayReplayEngine', () => {
+  it.each([0, 100_000])('uses a traded auction open and never substitutes the first minute close (%i)', (auctionTurnover) => {
+    const db = createMemoryDb();
+    const tradeDate = '2026-11-24';
+    db.upsertTradingDays([{ date: tradeDate, isOpen: true }]);
+    seedFullTradingDay(db, tradeDate);
+    db.upsertAuctionSnapshot({
+      symbol: '000001.SH', tradeDate, openPrice: 3288, auctionTurnover,
+      capturedAt: shanghaiToTimestampMs(tradeDate, 9, 25),
+    });
+    const engine = new DayReplayEngine({ database: db, tradeDate, stepIntervalMs: 0 });
+    engine.stepNext();
+    const sh = engine.stepNext()?.state.indices.find((item) => item.symbol === '000001.SH');
+    expect(sh?.quote).toMatchObject({ open: auctionTurnover > 0 ? 3288 : 0, price: 3300 });
+  });
+
   it('replays 09:25 -> 15:00 completely, matches offline engine alerts, enforces cold start, and never writes alert_events', () => {
     const db = createMemoryDb();
     db.upsertTradingDays([

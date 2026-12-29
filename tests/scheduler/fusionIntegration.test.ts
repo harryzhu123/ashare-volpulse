@@ -5,6 +5,7 @@ import {
   type DashboardBuildContext,
 } from '../../src/main/scheduler/dashboardStateBuilder';
 import { createSchedulerMarketStore } from '../../src/main/scheduler/schedulerHelpers';
+import { MinuteBarAggregator } from '../../src/main/scheduler/minuteBarAggregator';
 import { AppDatabase } from '../../src/main/storage/database';
 import type { AlertEventInput, IntradayBarRow, QuoteSnapshot } from '../../src/shared/types';
 
@@ -104,6 +105,72 @@ function prepare(last: 119 | 239) {
 }
 
 describe('Fusion 分钟闭合与看板状态衔接', () => {
+  it.each([
+    { source: '正式开盘优先', open: 1.185, auction: 1.20, turnover: 20_000, buy: true },
+    { source: '快照缺开盘时取成交竞价', open: 0, auction: 1.185, turnover: 20_000, buy: true },
+    { source: '竞价无成交', open: 0, auction: 1.185, turnover: 0, buy: false },
+    { source: '盘前预估不能作开盘价', open: 0, auction: 1.185, turnover: 20_000, early: true, buy: false },
+    { source: '竞价不可覆盖有效的平开快照', open: 1.201, auction: 1.185, turnover: 20_000, buy: false },
+    { source: '非当日快照', open: 1.185, auction: 1.185, turnover: 20_000, stale: true, buy: false },
+  ])('#15470 在开盘前四分钟使用真实开盘锚点：$source', ({ open, auction, turnover, buy, early, stale }) => {
+    db = new AppDatabase(':memory:');
+    const store = createSchedulerMarketStore();
+    const events: AlertEventInput[] = [];
+    const options = {
+      database: db, store, getPredictionProfile: () => null, isStopped: () => false,
+      onAlertTriggered: (e: AlertEventInput) => { if (e.fusionMeta) events.push(e); },
+    };
+    const agg = new MinuteBarAggregator({ store, persistence: db });
+    const stamp = (min: number) => shanghaiToTimestampMs(tradeDate, 9, min, 3);
+    const snap: QuoteSnapshot = {
+      symbol, name: symbol, tradeDate, timestampMs: stamp(early ? 24 : 26), source: 'tencent',
+      prevClose: 1.201, open: auction, price: auction, high: auction, low: auction, changeAmt: 0,
+      changePct: 0, turnover, volumeShares: 10_000,
+    };
+    agg.ingestSnapshots({
+      snapshots: new Map([[symbol, snap]]), displayTradeDate: tradeDate,
+      nowMs: stamp(26), phase: 'AUCTION_GAP',
+    });
+    const prices = [1.181, 1.184, 1.181, 1.180, 1.182];
+    let cumTurnover = turnover;
+    for (const [k, price] of prices.entries()) {
+      const nowMs = stamp(30 + k);
+      cumTurnover += price * 100_000;
+      agg.ingestSnapshots({
+        snapshots: new Map([[symbol, {
+          ...snap, open, price, timestampMs: nowMs, tradeDate: stale ? prevDate : tradeDate,
+          volumeShares: 10_000 + (k + 1) * 100_000, turnover: cumTurnover,
+        }]]),
+        displayTradeDate: tradeDate, nowMs, phase: 'MORNING_SESSION',
+      });
+      if (k < 3) continue;
+      // 09:33 信号与 09:34 成交分属两次实例，验证持久化后的在途委托。
+      const builder = new DashboardStateBuilder(options);
+      builder.buildDashboardState({
+        mode: 'LIVE', phase: 'MORNING_SESSION', nowMs, displayTradeDate: tradeDate, prevTradeDate: prevDate,
+        calendarSource: 'sqlite_cache', calendarDegraded: false, activeIntradayProvider: 'tencent',
+        failoverStatus: {
+          activeSnapshotProvider: 'tencent', configuredIntervalSec: 3, effectiveIntervalSec: 3,
+          consecutiveFailures: 0, lastLatencyMs: 20, lastUpdatedAt: nowMs,
+        },
+        enabledCoreIndices: [], enabledOptionalIndices: [],
+        watchlistItems: [{ symbol, name: symbol, alertEnabled: true, sortOrder: 0, customThresholdsJson: null }],
+      });
+      if (k === 3) {
+        expect(events).toHaveLength(0);
+        expect(!!db.getFusionPositions().find((r) => r.side === 'FWD')?.tracking?.order?.gapRecovery).toBe(buy);
+      }
+    }
+    if (!buy) {
+      expect(events).toHaveLength(0);
+      return;
+    }
+    expect(events).toMatchObject([{
+      symbol, eventType: 'FUSION_BUY', minuteIndex: 3,
+      fusionMeta: { gapRecovery: true, signalMinuteIndex: 2, isEntry: true, triggerPrice: 1.18 },
+    }]);
+  });
+
   it.each([119, 239] as const)('切段时只处理一次终态分钟 %i，普通复盘不推进持仓', (last) => {
     const { builder, context, events } = prepare(last);
     const before = db.getFusionPositions();

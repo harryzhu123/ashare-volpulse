@@ -87,7 +87,7 @@ export function parseTencentSnapshotResponse(text: string): Map<string, QuoteSna
       name,
       price,
       prevClose: Number.isFinite(prevClose) ? prevClose : 0,
-      open: Number.isFinite(open) ? open : price,
+      open: Number.isFinite(open) && open > 0 ? open : 0,
       high: Number.isFinite(high) ? high : price,
       low: Number.isFinite(low) ? low : price,
       changeAmt: Number.isFinite(changeAmt) ? changeAmt : 0,

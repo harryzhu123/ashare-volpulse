@@ -33,9 +33,11 @@ export function fusionPositionBadge(
   symbol: string
 ) {
   const rev = side === 'REV';
-  const name = rev ? '反T' : '正T';
+  const gap = !rev && state.gapRecovery && state.strategyId === 'fusion-12.28-mutex';
+  const name = rev ? '反T' : gap ? '低开' : '正T';
   const pnl = state.unrealizedPct == null ? '' : formatSignedPct(state.unrealizedPct, 2);
   const title = [
+    gap && '低开修复正 T #15470 · 卖点 #4249 + D',
     state.statusHint,
     state.entryPrice != null && `开仓 ${state.entryDate ?? ''} ${formatPrice(state.entryPrice, symbol)}`,
     state.stopLossPrice != null && `${rev ? '防卖飞' : '止损'} ${formatPrice(state.stopLossPrice, symbol)}`,
@@ -56,6 +58,7 @@ export function fusionPositionBadge(
   const used = rev ? state.revEntriesToday : state.entriesToday;
   let text = '待机';
   if (!state.enabled) text = '已关闭';
+  else if (gap) return { title, tone: 'badge-warn', text: '低开待买入' };
   else if (state.availShares === 0 && (state.frozenShares || state.strategyId === 'stock_4249')) text = '已冻结';
   else if (used) text = '今日已开';
   else if (state.entryBlocked) text = '暂不可开';
@@ -76,12 +79,14 @@ export function fusionAction(meta: FusionAlertMeta | null | undefined, type: 'FU
   const isRev = side === 'REV';
   const isEntry = meta?.isEntry ?? (isRev ? !isBuy : isBuy);
   const title = getFusionSignalTitle(meta, type);
-  const short = `${isBuy ? 'B' : 'S'}·${isRev ? '反' : '正'}${isEntry ? '开' : '平'}`;
+  const gap = !isRev && meta?.gapRecovery === true && meta.strategyId === 'fusion-12.28-mutex';
+  const label = gap ? '修复' : `${isRev ? '反' : '正'}${isEntry ? '开' : '平'}`;
+  const short = `${isBuy ? 'B' : 'S'}·${label}`;
   const simulatedFill = !meta?.limitBlocked && (
     meta?.strategyId === 'fusion-12.28-mutex' || meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249'
   );
   const weight = meta?.targetWeight == null ? '' : `目标 ${Math.round(meta.targetWeight * 100)}%`;
-  return { isBuy, isRev, isEntry, title, side, short, simulatedFill, weight };
+  return { isBuy, isRev, isEntry, gap, title, side, short, simulatedFill, weight };
 }
 
 export function fusionTimeline(meta: FusionAlertMeta, event: Pick<AlertEventRow, 'minuteIndex' | 'tradeDate'>) {

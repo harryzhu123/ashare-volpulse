@@ -171,7 +171,11 @@ export function EnergyDualChart({
       {dataset.fusionMarkers.length > 0 && dataset.priceSeries.some((p) => p !== null) && (
         <div className="fusion-chart-key">
           <span>B 买入 · S 卖出</span>
-          <span>正 / 反为交易方向，开 / 平为开仓与平仓。悬停查看信号及模拟成交时间。</span>
+          <span>
+            正 / 反为交易方向，开 / 平为开仓与平仓。
+            {dataset.fusionMarkers.some((m) => m.gap) && '修复为低开修复正 T。'}
+            悬停查看信号及模拟成交时间。
+          </span>
         </div>
       )}
       <div className="chart-container-wrap">

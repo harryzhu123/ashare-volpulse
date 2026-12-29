@@ -57,6 +57,7 @@ import type {
   SymbolEnergySnapshot,
   WatchlistItemRow,
 } from '../../shared/types';
+import { resolveOpenPrice } from '../providers/openPrice';
 import type { AppDatabase } from '../storage/database';
 import {
   loadMarketTotalMultiDayBaseline,
@@ -1063,7 +1064,7 @@ export class DayReplayEngine {
           name: MONITORED_INDEX_NAMES[symbol] ?? name,
           price: curBar.price,
           prevClose,
-          open: todayVisible[0]?.price ?? curBar.price,
+          open: resolveOpenPrice(undefined, this.todayAuctionBySymbol.get(symbol)) ?? 0,
           high: todayVisible.reduce((mx, b) => Math.max(mx, b.price), curBar.price),
           low: todayVisible.reduce((mn, b) => Math.min(mn, b.price), curBar.price),
           changeAmt: prevClose > 0 ? curBar.price - prevClose : 0,

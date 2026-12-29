@@ -228,7 +228,7 @@ export function parseHithinkSnapshotData(
       name: nameLookup?.get(symbol) ?? MONITORED_INDEX_NAMES[symbol] ?? symbol,
       price,
       prevClose,
-      open: Number.isFinite(openVal) ? openVal : price,
+      open: Number.isFinite(openVal) && openVal > 0 ? openVal : 0,
       high: Number.isFinite(highVal) ? highVal : price,
       low: Number.isFinite(lowVal) ? lowVal : price,
       changeAmt,

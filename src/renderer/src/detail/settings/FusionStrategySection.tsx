@@ -62,7 +62,7 @@ export function FusionStrategySection({
         <div>
           <div className="setting-label">启用自选标的做 T 实时监控</div>
           <div className="setting-desc">
-            场内 ETF 使用正 T #4249 与反 T #258665，每笔目标权重 30%。A 股个股保留原有买入条件，只按正 T #4249 跟踪卖点。信号按分钟收盘判断，最早在下一交易分钟模拟成交，<strong>不会自动下单</strong>。
+            场内 ETF 同时监控普通正 T #4249 和低开修复 #15470，可另启用反 T #258665。每笔目标权重 30%。A 股个股只做原有正 T #4249。按分钟收盘判断，最早在下一交易分钟模拟成交，<strong>不会自动下单</strong>。
           </div>
         </div>
         <label className="inline-check">
@@ -80,7 +80,7 @@ export function FusionStrategySection({
         <div>
           <div className="setting-label">ETF 启用反 T 卖开</div>
           <div className="setting-desc">
-            正 T 先买后卖，反 T 先卖底仓再买回。同一只 ETF 的两个方向共用一份底仓，任一方向等待开仓成交或持仓时，均不能再开仓。按 T+1 规则，当日买入份额冻结，没有可卖底仓时暂停开仓。
+            正 T 先买后卖，反 T 先卖底仓再买回。同一只 ETF 的两种正 T 买点共用每日一次的开仓名额，并与反 T 共用一份底仓。等待开仓成交或持仓时不能再开仓。按 T+1 规则，当日买入份额冻结，没有可卖底仓时暂停开仓。
           </div>
         </div>
         <label className="inline-check">
@@ -113,9 +113,18 @@ export function FusionStrategySection({
       </div>
 
       <div className="setting-row setting-row-stack">
+        <div className="setting-label">ETF 低开修复正 T #15470</div>
+        <div className="setting-desc">
+          相对昨收低开至少 1% 且不足 2.5% 时，从 09:31 观察至 10:00（含）。连续 2 分钟未创新低且仍低于开盘价时发出买入信号，每天只取第一次。触及相同低点不重新计时。
+          <br />
+          仅低开修复使用 #4249 + D 卖点。开仓当天首次满足均价线止损时，若均价高于买入成交时的均价，连续确认由 5 分钟延长至 15 分钟（含已累计时间）。2% 硬止损和其他卖点仍有效。
+        </div>
+      </div>
+
+      <div className="setting-row setting-row-stack">
         <div className="setting-label">ETF 固定规则</div>
         <div className="setting-desc">
-          开仓信号时段 09:45–14:30。两侧均有 2% 止损、均价线连续 5 分钟确认及午后量价条件。最迟下一交易日 14:55 发出退出信号。
+          普通正 T 与反 T 的开仓信号时段为 09:45–14:30。两侧均有 2% 止损、均价线连续 5 分钟确认及午后量价条件。最迟下一交易日 14:55 发出退出信号。
           <br />
           正 T 卖出检查 45 / 60 分钟二冲失败、高点回落与缩量创新高后回落。
           <br />

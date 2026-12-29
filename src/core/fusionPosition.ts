@@ -108,7 +108,16 @@ export function exitSignal(
   row[confirms] = sign * (price - vwap * (1 - sign * 0.002)) < 0 ? row[confirms] + 1 : 0;
   if (sign * (price / entry - 1) <= -0.02) return rev ? 'REV_STOP_LOSS' : 'STOP_LOSS';
   const grace = first ? row[seen] && t - (row.entryMinuteIndex ?? 0) >= 15 : t >= 10;
-  if (row[confirms] >= 5 && grace) return rev ? 'REV_RECLAIM_VWAP' : 'ACT15_T2_VWAP_BREAK';
+  if (row[confirms] >= 5 && grace) {
+    if (rev) return 'REV_RECLAIM_VWAP';
+    const gap = state.gapRecovery;
+    // D 仅对低开修复仓生效。第一次达到原退出条件时锁定，计数不重置，其他卖点继续判断。
+    if (gap && gap.confirmationsRequired === undefined) {
+      gap.confirmationsRequired = first && gap.entryVwap !== null && gap.entryVwap > 0 &&
+        (vwap - gap.entryVwap) / gap.entryVwap > EPS ? 15 : 5;
+    }
+    if (row[confirms] >= (gap?.confirmationsRequired ?? 5)) return 'ACT15_T2_VWAP_BREAK';
+  }
 
   const probes = state.probes ??= makeProbes(rev, (rev ? row.refLow : row.refHigh) ?? entry, entry);
   for (const probe of probes) {

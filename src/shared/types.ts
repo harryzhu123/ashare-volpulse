@@ -124,6 +124,8 @@ export interface FusionStrategyConfig {
 
 /** Fusion 做 T 信号结构化元信息（序列化存入 alert_events.fusion_meta_json） */
 export interface FusionAlertMeta {
+  /** 仅 ETF 低开修复 #15470 的开仓与对应平仓为 true。 */
+  gapRecovery?: boolean;
   action: 'BUY' | 'SELL';
   preset: FusionStrategyPreset;
   /** 触发策略标识（兼容历史未写入该字段的落库记录） */
@@ -167,7 +169,9 @@ export interface FusionRetest {
 
 /** 分方向持久化。峰值时钟按交易分钟计，跨日不包含午休和隔夜。 */
 export interface FusionTracking {
-  order?: FusionSignalTime & { summary: string };
+  order?: FusionSignalTime & { summary: string; gapRecovery?: boolean };
+  /** 和在途订单分开存储，跨日和重启保留首次确定的确认门槛。 */
+  gapRecovery?: { entryVwap: number | null; confirmationsRequired?: 5 | 15 };
   exit?: FusionSignalTime;
   shrinkExit?: FusionSignalTime;
   peak?: number;
@@ -227,6 +231,7 @@ export interface FusionPositionRow {
 
 /** 单只自选股实时 Fusion 做 T 状态视图（供 HUD 与自选股列表展示） */
 export interface FusionSymbolLiveState {
+  gapRecovery?: boolean;
   /** 当前方向受已有仓位、在途委托、T+1 或当日名额限制。已有仓位仍允许纠价。 */
   entryBlocked?: boolean;
   bySide?: Partial<Record<FusionTradeSide, FusionSymbolLiveState>>;
@@ -362,6 +367,7 @@ export interface QuoteSnapshot {
   name: string;
   price: number;
   prevClose: number;
+  /** 正式开盘价，行情源缺失时为 0，不可用最新价代替。 */
   open: number;
   high: number;
   low: number;

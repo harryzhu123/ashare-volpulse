@@ -82,7 +82,7 @@ export function parseSinaSnapshotResponse(text: string): Map<string, QuoteSnapsh
       name,
       price,
       prevClose: safePrevClose,
-      open: Number.isFinite(open) ? open : price,
+      open: Number.isFinite(open) && open > 0 ? open : 0,
       high: Number.isFinite(high) ? high : price,
       low: Number.isFinite(low) ? low : price,
       changeAmt,

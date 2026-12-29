@@ -2,6 +2,8 @@
 
 ETF 正 T 采用 #4249，反 T 采用 #258665。**同一标的共享一份可卖底仓，一次只能进行一个方向。** 个股保持[正 T #4249](etf-fusion-12-28-independent.md#stock-4249)，不开反 T。
 
+ETF 另有[低开修复正 T #15470](etf-gap-recovery-15470.md)，与普通正 T 共用当日名额，仅低开修复仓采用 #4249 + D。下方回放数字保留原版对照，含低开修复的实测见低开文档第 6 节。
+
 ## 开仓与交收
 
 1. 正 T 先买后卖，反 T 先卖已有份额再买回。哪个方向先满足开仓条件，就先占用这一份底仓。等待开仓成交、已持仓或等待平仓时，跳过另一方向的新信号，不排队、不强制反手。不同 ETF 之间互不占用名额。
@@ -23,4 +25,4 @@ python scripts/test_fusion_12_28.py
 python scripts/fusion_12_28.py --npz 588000.npz --mode mutex --force-final --json
 ```
 
-[回测脚本](../scripts/fusion_12_28.py)使用 `--mode mutex` 回放互斥模式。单日回放省略 `--force-final`。研究对照可用 `--mode independent`。旧脚本 `etf_dual_t_mutex.py` 的退出参数与此版不同。
+[回测脚本](../scripts/fusion_12_28.py)用 `--mode mutex` 复现不含低开修复的互斥基线。单日回放省略 `--force-final`。研究对照可用 `--mode independent`。旧脚本 `etf_dual_t_mutex.py` 的退出参数与此版不同。

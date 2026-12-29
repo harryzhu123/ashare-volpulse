@@ -47,6 +47,45 @@ function live(side: FusionTradeSide): FusionSymbolLiveState {
 }
 
 describe('fusion-12.28 互斥版与历史成交呈现', () => {
+  it('低开修复在买卖提醒和分时图保留同一标识，普通正 T 和历史交易仍按原方向呈现', () => {
+    const buy = event('FWD', true, 3);
+    const sell = event('FWD', false, 35);
+    for (const e of [buy, sell]) {
+      e.fusionMeta!.strategyId = 'fusion-12.28-mutex';
+      e.fusionMeta!.gapRecovery = true;
+    }
+    sell.fusionMeta!.exitReason = 'SHRINK_BREAKOUT';
+    const markers = fusionChartMarkers([buy, sell], buy.symbol, buy.tradeDate);
+    expect(markers[0]).toMatchObject({
+      title: '低开修复买入', gap: true, isEntry: true, isRev: false, short: 'B·修复',
+      timeline: '信号 09:33 · 模拟成交 09:34',
+    });
+    expect(markers[1]).toMatchObject({
+      title: '低开修复卖出', gap: true, isEntry: false, isRev: false, short: 'S·修复',
+      timeline: '信号 10:05 · 模拟成交 10:06',
+    });
+    expect(markers[1].reason).toContain('缩量');
+    expect(fusionAction({ ...buy.fusionMeta!, gapRecovery: false }, 'FUSION_BUY').short).toBe('B·正开');
+    expect(fusionAction({ ...buy.fusionMeta!, strategyId: 'stock_4249' }, 'FUSION_BUY').short).toBe('B·正开');
+    expect(fusionAction({ ...buy.fusionMeta!, tradeSide: 'REV' }, 'FUSION_SELL').short).toBe('S·反开');
+  });
+
+  it('低开修复待买、持有及待卖状态可从 HUD 和自选表徽标识别', () => {
+    const state: FusionSymbolLiveState = {
+      ...live('FWD'), strategyId: 'fusion-12.28-mutex', gapRecovery: true,
+    };
+    expect(fusionPositionBadge(
+      { ...state, inPosition: false, positionSide: null, entryBlocked: true }, 'FWD', '588000.SH'
+    ).text).toBe('低开待买入');
+    expect(fusionPositionBadge(state, 'FWD', '588000.SH')).toMatchObject({
+      title: expect.stringContaining('低开修复正 T #15470'),
+      text: '低开持仓 -0.50%', tone: 'badge-down',
+    });
+    expect(fusionPositionBadge(
+      { ...state, pendingExitReason: 'STOP_LOSS' }, 'FWD', '588000.SH'
+    ).text).toBe('低开待卖出');
+  });
+
   it('互斥版禁止重复登记和冻结底仓开仓，在途时展示策略禁开原因', () => {
     const FWD: FusionSymbolLiveState = {
       ...live('FWD'), strategyId: 'fusion-12.28-mutex', entryBlocked: true,

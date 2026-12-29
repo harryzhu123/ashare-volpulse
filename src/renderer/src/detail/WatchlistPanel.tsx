@@ -580,7 +580,7 @@ export function WatchlistPanel({
                         className="scope-tag"
                         title={
                           isEtfSym
-                            ? 'fusion-12.28 互斥版 · 正 T #4249 和反 T #258665 共用底仓，每笔目标权重 30%'
+                            ? 'fusion-12.28 互斥版 · 普通正 T #4249、低开修复 #15470 与反 T #258665 共用底仓，每笔目标权重 30%'
                             : '个股保留原买入条件，只按正 T #4249 跟踪卖点'
                         }
                       >

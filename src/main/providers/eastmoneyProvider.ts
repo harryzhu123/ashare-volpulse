@@ -219,7 +219,7 @@ export function parseEastmoneySnapshotResponse(payload: unknown): Map<string, Qu
       name: d.f14?.trim() || symbol,
       price,
       prevClose: Number.isFinite(prevCloseVal) ? prevCloseVal : 0,
-      open: Number.isFinite(openVal) ? openVal : price,
+      open: Number.isFinite(openVal) && openVal > 0 ? openVal : 0,
       high: Number.isFinite(highVal) ? highVal : price,
       low: Number.isFinite(lowVal) ? lowVal : price,
       changeAmt: Number.isFinite(changeAmtVal) ? changeAmtVal : 0,

@@ -1,4 +1,4 @@
-"""精简12.29（L100）固定版。ETF 双向互斥，按下一交易分钟模拟成交。
+"""精简12.29（L100 修订版）。仅取消反 T 的 10:00 限制和正 T 午后滞涨退出。
 
 python scripts/jingjian_12_29.py --npz 588000.npz --export-csv trades.csv --json
 """
@@ -19,7 +19,7 @@ else:
     import fusion_12_28 as fusion
 
 NAME = "精简12.29"
-PARAMETER_ID = "L100"
+PARAMETER_ID = "L100-0955"
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,12 @@ class EntryRules:
 
 
 FWD = EntryRules(24, 209, 10, 75, 50, 10)
-REV = EntryRules(29, 179, 15, 150, 15, 10)
+# 两方向均从缩转放指标最早可用的第 25 根开始，不再单独限制反 T 到 10:00。
+REV = EntryRules(24, 179, 15, 150, 15, 10)
 EXIT_RULES = fusion.ExitRules(
     vwap_buffer=0.003, grace=30, confirmations=5, trend_confirmations=40,
     stop=0.015, trail_activation=0.015, trail_wait=30, trail_drawdown=0.025,
-    reverse_drop=0.035, reverse_bounce=0.008,
+    reverse_drop=0.035, reverse_bounce=0.008, enable_forward_stall=False,
 )
 
 

@@ -18,7 +18,7 @@ class EntryTests(unittest.TestCase):
     def test_sessions_and_thresholds(self):
         for side, inject, lo, hi, move, jump in (
             (1, _inject_fwd_raw, 24, 209, .005, 10),
-            (-1, _inject_rev_raw, 29, 179, .0015, 10),
+            (-1, _inject_rev_raw, 24, 179, .0015, 10),
         ):
             for bar in (lo - 1, lo, hi, hi + 1):
                 with self.subTest(side=side, bar=bar):
@@ -37,6 +37,19 @@ class EntryTests(unittest.TestCase):
                         m.fc.proj_jump_yi5[DAY, bar] = side * market
                         self.assertEqual(strategy.prepare_market(m).signals[t], result)
                     self.assertEqual(m.signals[t], side)
+
+    def test_reverse_before_ten_does_not_require_candidate_b(self):
+        raw = fixture()
+        _inject_rev_raw(raw, DAY, 24)
+        # 中证1000强于上证50。只要通过 L100 原有条件，反 T 仍能在十点前开仓。
+        raw["csi1000_price"][DAY, 24] = 100.6
+        m = fusion.Market(fusion.MarketFeatureCache(**raw), np.ones_like(raw["amt"]), "cyb_etf")
+        self.assertGreater(m.fc.spread[DAY, 24], 0)
+        self.assertEqual(strategy.prepare_market(m).signals[START + 24], -1)
+        result = strategy.backtest(m)
+        row = (result["trades"] + result["active"])[0]
+        self.assertEqual((row["side"], row["entry_signal"][-5:], row["entry_time"][-5:]),
+                         ("REV", "09:55", "09:56"))
 
     def test_vwap_distance_and_mutex(self):
         raw = fixture()
@@ -58,7 +71,7 @@ class EntryTests(unittest.TestCase):
         # 90 时正 T 仍持有，105 时当日买入份额冻结，两次反 T 都不能开。
         self.assertEqual(result["summary"]["mode"], "mutex")
         self.assertEqual(result["summary"]["strategy"], "精简12.29")
-        self.assertEqual(result["summary"]["parameter_id"], "L100")
+        self.assertEqual(result["summary"]["parameter_id"], "L100-0955")
         self.assertFalse(result["active"])
         row, = result["trades"]
         self.assertEqual((row["side"], row["exit_index"]), ("FWD", START + 96))
@@ -102,6 +115,22 @@ class ExitTests(unittest.TestCase):
         set_price(raw, 240, .996, 300)
         raw["adj_vwap"][DAY + 1] = 1.001
         self.check_exit(raw, 251, signal=209)  # 次日首次达标不能新获 D。
+
+    def test_disable_forward_stall_only_and_keep_other_exits(self):
+        raw = fixture()
+        set_price(raw, 121, .98, 124)
+        m = instrument(raw, [(115, 1)])
+        m.slope[START + 120] = -.01
+        prior, = fusion.backtest(m, mode="mutex")["trades"]
+        self.assertEqual(prior["exit_reason"], "STALL")
+        updated, = fusion.backtest(m, mode="mutex", rules=strategy.EXIT_RULES)["trades"]
+        self.assertEqual((updated["exit_reason"], updated["exit_index"]), ("STOP", START + 122))
+
+        m = instrument(fixture(), [(115, -1)])
+        m.slope[START + 120] = .01
+        m.fc.spread[DAY, 120] = .6
+        rev, = fusion.backtest(m, mode="mutex", rules=strategy.EXIT_RULES)["trades"]
+        self.assertEqual((rev["exit_reason"], rev["exit_index"]), ("RECOVERY", START + 121))
 
     def test_volume_peak_still_activates_at_half_percent(self):
         raw = fixture()

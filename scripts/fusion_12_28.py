@@ -141,6 +141,7 @@ class ExitRules:
     trail_drawdown: float = 0.015
     reverse_drop: float = 0.035
     reverse_bounce: float = 0.004
+    enable_forward_stall: bool = True
 
 
 @dataclass
@@ -204,7 +205,7 @@ class Position:
             if probe.update(t, p, vw, m.ratio[t]):
                 return f"RETEST_{probe.wait}"
         if bar >= 120:
-            if s > 0 and p >= m.am_high[t] * 0.999 and m.slope[t] <= -0.01:
+            if s > 0 and rules.enable_forward_stall and p >= m.am_high[t] * 0.999 and m.slope[t] <= -0.01:
                 return "STALL"
             if s < 0 and p <= m.am_low[t] * 1.001 and m.slope[t] >= 0.01:
                 return "RECOVERY"

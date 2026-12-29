@@ -128,6 +128,21 @@ class Market:
         }
 
 
+@dataclass(frozen=True)
+class ExitRules:
+    """单笔退出参数，默认保持 fusion-12.28。价格幅度用小数，时长用交易分钟。"""
+    vwap_buffer: float = 0.002
+    grace: int = 15
+    confirmations: int = 5
+    trend_confirmations: int | None = None
+    stop: float = 0.02
+    trail_activation: float = 0.005
+    trail_wait: int = 15
+    trail_drawdown: float = 0.015
+    reverse_drop: float = 0.035
+    reverse_bounce: float = 0.004
+
+
 @dataclass
 class Position:
     side: int
@@ -144,6 +159,9 @@ class Position:
     # 缩量委托当日 14:56 失效，其他退出信号必须能独立顺延。
     pending: tuple[int, str] | None = None
     volume_signal: int | None = None
+    rules: ExitRules = ExitRules()
+    # 只有连续越界计数逐日清零，首次选定的确认门槛保持到这笔交易结束。
+    vwap_threshold: int | None = None
 
     def reset_day(self, m: Market, day: int) -> None:
         s, a = self.side, self.entry
@@ -167,13 +185,21 @@ class Position:
             self.confirmations = self.retrace_count = 0
             return "FORCE" if force else None
         self.seen = self.seen or s * (p - vw) >= 0
-        beyond = s * (p - vw * (1 - s * 0.002)) < 0
+        rules = self.rules
+        beyond = s * (p - vw * (1 - s * rules.vwap_buffer)) < 0
         self.confirmations = self.confirmations + 1 if beyond else 0
-        if s * (p / entry - 1) <= -0.02:
+        if s * (p / entry - 1) <= -rules.stop:
             return "STOP"
-        grace = self.seen and t - a >= 15 if first else bar >= 10
-        if self.confirmations >= 5 and grace:
-            return "VWAP"
+        grace = self.seen and t - a >= rules.grace if first else bar >= 10
+        if self.confirmations >= rules.confirmations and grace:
+            if self.vwap_threshold is None:
+                self.vwap_threshold = rules.confirmations
+                if first and rules.trend_confirmations is not None:
+                    start_vw = m.vw[a]
+                    if start_vw > 0 and s * (vw - start_vw) / start_vw > EPS:
+                        self.vwap_threshold = rules.trend_confirmations
+            if self.confirmations >= self.vwap_threshold:
+                return "VWAP"
         for probe in self.probes:
             if probe.update(t, p, vw, m.ratio[t]):
                 return f"RETEST_{probe.wait}"
@@ -186,7 +212,8 @@ class Position:
             return "FORCE"
         if s < 0:
             self.peak = min(self.peak, p)
-            if self.peak <= entry * 0.965 + EPS and p >= self.peak * 1.004 - EPS:
+            if (self.peak <= entry * (1 - rules.reverse_drop) + EPS
+                    and p >= self.peak * (1 + rules.reverse_bounce) - EPS):
                 return "REBOUND"
             return None
 
@@ -199,7 +226,9 @@ class Position:
                 self.shrinking = prior > 0 and m.vol[t - 14:t + 1].sum() <= prior * 0.75 + EPS
         if p >= self.peak:
             self.peak, self.recent_peak = p, t
-        if self.peak >= entry * 1.005 - EPS and t - self.recent_peak >= 15 and p <= self.peak * 0.985 + EPS:
+        if (self.peak >= entry * (1 + rules.trail_activation) - EPS
+                and t - self.recent_peak >= rules.trail_wait
+                and p <= self.peak * (1 - rules.trail_drawdown) + EPS):
             return "TRAIL"
         if first and self.shrinking and t - self.strict_peak <= 30 and bar < 235:
             self.retrace_count = self.retrace_count + 1 if p <= self.peak * 0.999 + EPS else 0
@@ -247,7 +276,8 @@ def trade_row(m: Market, pos: Position, signal: tuple[int, str] | None, fill: in
     }
 
 
-def backtest(m: Market, *, mode: str = "independent", force_final: bool = False) -> dict[str, Any]:
+def backtest(m: Market, *, mode: str = "independent", force_final: bool = False,
+             rules: ExitRules = ExitRules()) -> dict[str, Any]:
     """按分钟先交收、再成交、最后判断信号。两个方向共用已实现净值，不共用冻结份额。"""
     if mode not in ("independent", "mutex"):
         raise ValueError(f"不支持的回放方式 {mode}")
@@ -274,7 +304,7 @@ def backtest(m: Market, *, mode: str = "independent", force_final: bool = False)
                     if m.valid[side][t]:
                         book.fill(side)
                         book.opened.add(side)
-                        book.position = Position(side, t, amount, m.p[t], t, t)
+                        book.position = Position(side, t, amount, m.p[t], t, t, rules=rules)
                         book.position.reset_day(m, day)
                         assert book.available + book.frozen == 1 + side
                     continue

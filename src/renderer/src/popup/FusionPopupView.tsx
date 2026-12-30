@@ -9,7 +9,7 @@ import { formatClockTime, formatSignedPct } from '../utils/format';
 import { fusionAction, fusionTimeline } from '../utils/fusion';
 
 /**
- * Fusion 做 T 实时置顶提醒弹窗（无边框透明、不抢键盘焦点，区分正 T 买卖与 ETF 反 T 卖开/买回）
+ * Fusion 做 T 实时置顶提醒弹窗（无边框透明、不抢键盘焦点，区分正 T 买卖与反 T 卖开/买回）
  */
 export function FusionPopupView() {
   const [alerts, setAlerts] = useState<AlertDispatchPayload[]>([]);
@@ -91,13 +91,13 @@ export function FusionPopupView() {
   const rollText = meta?.etfRoll5 != null ? `${meta.etfRoll5.toFixed(2)}x` : '—';
   const spreadText =
     meta && meta.spreadPct !== null ? formatSignedPct(meta.spreadPct, 2) : '—';
-  const reasonLabel = meta?.exitReason ? getFusionExitReasonLabel(meta.exitReason) : '';
+  const reasonLabel = meta?.exitReason ? getFusionExitReasonLabel(meta.exitReason, meta.v3Source) : '';
   const summary = meta?.ruleSummary || current.message;
 
   const metricLabel = isEntry
     ? isRev
-      ? '+2%防卖飞'
-      : '-2%止损'
+      ? '防卖飞价'
+      : '止损价'
     : isRev
       ? '反T差价'
       : '参考浮盈';
@@ -146,7 +146,6 @@ export function FusionPopupView() {
             </span>
             <span className="fusion-popup-action">{title}</span>
             {current.isSimulated && <span className="fusion-popup-sim">模拟测试</span>}
-            {weight && <span className="fusion-popup-sim">{weight}</span>}
             {meta?.limitBlocked && (
               <span className="fusion-popup-warn">{isBuy ? '涨停顺延' : '跌停顺延'}</span>
             )}
@@ -169,6 +168,7 @@ export function FusionPopupView() {
           <div className="fusion-popup-stock">
             <strong>{current.name}</strong>
             <span className="fusion-popup-symbol">{current.symbol}</span>
+            {weight && <span className="fusion-popup-sim">{weight}</span>}
             <span className="fusion-popup-price">{priceText}</span>
           </div>
 

@@ -260,7 +260,7 @@ export function AlertsPanel({
                       {weight && <span className="badge badge-compact badge-muted">{weight}</span>}
                       {meta?.exitReason && (
                         <span className="badge badge-compact badge-muted">
-                          {getFusionExitReasonLabel(meta.exitReason)}
+                          {getFusionExitReasonLabel(meta.exitReason, meta.v3Source)}
                         </span>
                       )}
                       {meta?.limitBlocked && (

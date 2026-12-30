@@ -22,6 +22,7 @@
     }
   },
   "include": [
+    "docs/588000/strategies.json",
     "electron.vite.config.ts",
     "vitest.config.mts",
     "src/shared/**/*",

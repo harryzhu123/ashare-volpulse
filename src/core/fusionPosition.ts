@@ -1,11 +1,16 @@
 /** 单方向平仓条件，与 scripts/fusion_12_28.py 的 Position / Retest 逐分钟对应。 */
-import type { FusionExitReason, FusionPositionRow, FusionRetest } from '../shared/types';
+import type { FusionExitReason, FusionPositionRow, FusionRetest, V3Source } from '../shared/types';
 import type { FusionBarPoint } from './fusionStrategyEngine';
+import { V3_BEAR } from './v3Bear';
 
 const EPS = 1e-10;
 
-export function makeProbes(rev: boolean, reference: number, other: number | null): FusionRetest[] {
-  const waits: (45 | 60)[] = rev ? [60] : [60, 45];
+export function makeProbes(
+  rev: boolean, reference: number, other: number | null, source?: V3Source
+): FusionRetest[] {
+  // V3-Bear 普通正 T 只看 60 分钟，修复只看 45 分钟，反 T 不做二探。
+  if (source && rev) return [];
+  const waits: (45 | 60)[] = source ? [source === 'A' ? 60 : 45] : rev ? [60] : [60, 45];
   return waits.map((wait) => ({
     wait, reference, other, armed: false, start: null, extreme: 0, total: 0, count: 0,
   }));
@@ -85,6 +90,8 @@ export function exitSignal(
   slope: number | null, forceFinal: boolean
 ): FusionExitReason | null {
   const state = (row.tracking ??= {});
+  const source = state.v3Source;
+  const ordinary = source === 'A' ? V3_BEAR.exit : null;
   const entry = row.entryPrice!;
   const rev = row.side === 'REV';
   const sign = rev ? -1 : 1;
@@ -105,29 +112,40 @@ export function exitSignal(
   const seen = rev ? 'seenBelowVwap' : 'seenAboveVwap';
   const confirms = rev ? 'aboveVwapCount' : 'belowVwapCount';
   row[seen] ||= sign * (price - vwap) >= 0;
-  row[confirms] = sign * (price - vwap * (1 - sign * 0.002)) < 0 ? row[confirms] + 1 : 0;
-  if (sign * (price / entry - 1) <= -0.02) return rev ? 'REV_STOP_LOSS' : 'STOP_LOSS';
-  const grace = first ? row[seen] && t - (row.entryMinuteIndex ?? 0) >= 15 : t >= 10;
-  if (row[confirms] >= 5 && grace) {
-    if (rev) return 'REV_RECLAIM_VWAP';
+  const buffer = (ordinary?.vwap_buffer_bp ?? 20) / 10000;
+  row[confirms] = sign * (price - vwap * (1 - sign * buffer)) < 0 ? row[confirms] + 1 : 0;
+  const stop = (ordinary?.stop_bp ?? 200) / 10000;
+  if (sign * (price / entry - 1) <= -stop) return rev ? 'REV_STOP_LOSS' : 'STOP_LOSS';
+  const grace = first ? row[seen] && t - (row.entryMinuteIndex ?? 0) >= (ordinary?.grace ?? 15) : t >= 10;
+  const base = ordinary?.confirmations ?? 5;
+  if (row[confirms] >= base && grace) {
+    // 首次满足基础条件时锁定本笔确认门槛，换日只清零连续计数。
+    let required = base;
     const gap = state.gapRecovery;
-    // D 仅对低开修复仓生效。第一次达到原退出条件时锁定，计数不重置，其他卖点继续判断。
-    if (gap && gap.confirmationsRequired === undefined) {
-      gap.confirmationsRequired = first && gap.entryVwap !== null && gap.entryVwap > 0 &&
+    if (source) {
+      const start = state.entryVwap;
+      const trend = ordinary?.trend_confirmations ?? (source === 'C' ? 15 : 5);
+      state.vwapThreshold ??= first && start != null && start > 0 &&
+        sign * (vwap - start) / start > EPS ? trend : base;
+      required = state.vwapThreshold;
+    } else if (gap && !rev) {
+      gap.confirmationsRequired ??= first && gap.entryVwap !== null && gap.entryVwap > 0 &&
         (vwap - gap.entryVwap) / gap.entryVwap > EPS ? 15 : 5;
+      required = gap.confirmationsRequired;
     }
-    if (row[confirms] >= (gap?.confirmationsRequired ?? 5)) return 'ACT15_T2_VWAP_BREAK';
+    if (row[confirms] >= required) return rev ? 'REV_RECLAIM_VWAP' : 'ACT15_T2_VWAP_BREAK';
   }
 
-  const probes = state.probes ??= makeProbes(rev, (rev ? row.refLow : row.refHigh) ?? entry, entry);
+  const probes = state.probes ??= makeProbes(rev, (rev ? row.refLow : row.refHigh) ?? entry, entry, source);
   for (const probe of probes) {
     if (retest(probe, sign, t, price, vwap, ratio)) {
       if (rev) return 'REV_T1_NO_NEW_LOW';
       return probe.wait === 45 ? 'RETEST_45' : 'ACT15_T1_NO_NEW_HIGH';
     }
   }
-  // 低开修复仓不做午后滞涨退出，普通正 T 与反 T 仍按原量价条件判断。
-  if (!state.gapRecovery && t >= 120 && slope !== null && sign * slope <= -0.01) {
+  // 两类修复均不做午后滞涨退出。
+  const repair = source ? source !== 'A' : !!state.gapRecovery;
+  if (!repair && t >= 120 && slope !== null && sign * slope <= -0.01) {
     const extreme = dayExtreme(bars, 119, rev);
     if (sign * (price - extreme * (1 - sign * 0.001)) >= 0) {
       return rev ? 'REV_T3_VOL_RECOVER' : 'ACT15_T3_VOL_STALL';
@@ -138,11 +156,13 @@ export function exitSignal(
   const peak = state.peak ?? entry;
   if (rev) {
     state.peak = Math.min(peak, price);
-    return state.peak <= entry * 0.965 + EPS && price >= state.peak * 1.004 - EPS
+    const drop = (ordinary?.reverse_drop_bp ?? 350) / 10000;
+    const bounce = (ordinary?.reverse_bounce_bp ?? 40) / 10000;
+    return state.peak <= entry * (1 - drop) + EPS && price >= state.peak * (1 + bounce) - EPS
       ? 'REV_DEEP_REBOUND' : null;
   }
 
-  // 严格新高才重算成交份额。平高仅重置移动止盈的 15 分钟时钟。
+  // 严格新高才重算成交份额。平高仅重置移动止盈时钟。
   if (price > peak + EPS) {
     state.retraces = 0;
     state.shrinkAt = first && price >= entry * 1.005 - EPS && shrankAtHigh(bars, t) ? t : undefined;
@@ -152,7 +172,10 @@ export function exitSignal(
     state.peakAt = clock;
   }
   const high = state.peak ?? entry;
-  if (high >= entry * 1.005 - EPS && clock - (state.peakAt ?? 0) >= 15 && price <= high * 0.985 + EPS) {
+  const activation = (ordinary?.trail_activation_bp ?? 50) / 10000;
+  const drawdown = (ordinary?.trail_drawdown_bp ?? 150) / 10000;
+  if (high >= entry * (1 + activation) - EPS && clock - (state.peakAt ?? 0) >= (ordinary?.trail_wait ?? 15) &&
+      price <= high * (1 - drawdown) + EPS) {
     return 'TRAILING_DRAWDOWN';
   }
   // 该退出单独到 14:56 失效，等待期间其余退出条件仍然有效。

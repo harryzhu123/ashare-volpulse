@@ -71,7 +71,7 @@ export function buildAlertNotification(
     const icon = isRev ? (isEntry ? '🟠 ' : '🔵 ') : isBuy ? '🔴 ' : '🟢 ';
     const prefix = isSimulated ? '【模拟测试】' : icon;
     const signalTitle = getFusionSignalTitle(meta, event.eventType);
-    const title = `${prefix}${signalTitle}触发 · ${event.name}`;
+    const title = `${prefix}${meta?.v3Source ? 'V3-Bear · ' : ''}${signalTitle}触发 · ${event.name}`;
     if (meta) {
       const priceText = formatFusionPrice(meta.triggerPrice, event.symbol);
       const vwapText = meta.vwap !== null ? `均价 ${formatFusionPrice(meta.vwap, event.symbol)}` : '';
@@ -80,7 +80,7 @@ export function buildAlertNotification(
         ? meta.stopLossPrice !== null
           ? `${isRev ? '防卖飞止损' : '止损'} ${formatFusionPrice(meta.stopLossPrice, event.symbol)}`
           : ''
-        : `${getFusionExitReasonLabel(meta.exitReason)}${
+        : `${getFusionExitReasonLabel(meta.exitReason, meta.v3Source)}${
             meta.unrealizedPct !== null
               ? ` · ${isRev ? '反T差价' : '浮盈'} ${formatSignedPct(meta.unrealizedPct, 2)}`
               : ''

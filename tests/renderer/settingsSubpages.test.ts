@@ -1,6 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_FUSION_STRATEGY_CONFIG } from '@core/fusionStrategyEngine';
+import { WatchlistPanel } from '@renderer/detail/WatchlistPanel';
+import { FusionStrategySection } from '@renderer/detail/settings/FusionStrategySection';
 import {
   DEFAULT_SETTINGS_SUBPAGE,
   SETTINGS_SUBPAGES,
@@ -149,6 +152,26 @@ function renderPanel(options: {
 }
 
 describe('SettingsPanel subpages navigation, draft safety, and indicators', () => {
+  it('默认保留旧版，V3-Bear 显示对应规则并允许个股反 T 登记', () => {
+    const bear = makeMonitorConfig({
+      fusionStrategy: { ...DEFAULT_FUSION_STRATEGY_CONFIG, preset: 'v3_bear' },
+    });
+    const settings = renderToStaticMarkup(createElement(FusionStrategySection, {
+      monitorConfig: bear, savingMonitor: false, onApplyMonitorPatch: vi.fn(),
+    }));
+    expect(settings).toContain('V3-Bear · #28791');
+    expect(settings).toContain('急跌修复');
+    expect(settings).not.toContain('#4249');
+    expect(renderPanel({ activeSubPage: 'thresholds' })).toContain('fusion-12.28 互斥版');
+
+    const watchlist = (globalConfig: MonitorConfig) => renderToStaticMarkup(createElement(WatchlistPanel, {
+      globalConfig, market: null, onWatchlistChanged: vi.fn(), onJumpToChart: vi.fn(),
+      watchlistRows: [{ symbol: '603986.SH', name: '兆易创新', sortOrder: 0, alertEnabled: true, customThresholdsJson: null }],
+    }));
+    expect(watchlist(bear)).toContain('记反T卖开');
+    expect(watchlist(makeMonitorConfig())).not.toContain('记反T卖开');
+  });
+
   it('defaults to monitor subpage, renders all 4 tabs in order with ARIA attributes, and maps all 8 sections exclusively', () => {
     expect(DEFAULT_SETTINGS_SUBPAGE).toBe('monitor');
     expect(SETTINGS_SUBPAGES.map((p) => p.id)).toEqual([

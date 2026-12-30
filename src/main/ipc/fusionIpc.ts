@@ -2,6 +2,8 @@ import {
   DEFAULT_FUSION_STRATEGY_CONFIG,
   FusionStrategyEngine,
   formatFusionPrice,
+  getFusionExitReasonLabel,
+  getFusionSignalTitle,
   resolveFusionSymbolStrategy,
 } from '../../core/fusionStrategyEngine';
 import { getShanghaiParts, timestampToMinuteIndex } from '../../core/tradingClock';
@@ -67,9 +69,7 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         throw new Error('仅支持对沪深 A 股个股或场内 ETF 登记做 T 持仓');
       }
       const resolvedSide: FusionTradeSide = side === 'REV' ? 'REV' : 'FWD';
-      if (resolvedSide === 'REV' && strategyId !== 'fusion-12.28-mutex') {
-        throw new Error('反T卖开仅适用于场内ETF，个股仅支持正T买入');
-      }
+      // 统一交给引擎区分新登记与旧持仓纠价。切换预设后仍可改原反 T 的成本。
 
       if (runtime.scheduler) {
         const rows = runtime.scheduler.recordManualFusionEntry(normalized, price, resolvedSide);
@@ -123,8 +123,6 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         watchlist.find((w) => w.symbol.toUpperCase() === targetSym)?.name ??
         (tradeSide === 'REV' ? '科创50ETF' : '兆易创新');
       const isEtf = isExchangeFundSymbol(targetSym);
-      if (tradeSide === 'REV' && !isEtf) throw new Error('个股仅支持正T');
-      if (!resolveFusionSymbolStrategy(targetSym)) throw new Error('仅支持沪深个股或场内ETF');
       const nowMs = Date.now();
       const { dateStr } = getShanghaiParts(nowMs);
       const minuteIndex = timestampToMinuteIndex(nowMs) ?? 30;
@@ -132,7 +130,10 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         runtime.monitorSettingsStore?.load().fusionStrategy ?? DEFAULT_FUSION_STRATEGY_CONFIG;
 
       const isEntry = tradeSide === 'REV' ? action === 'SELL' : action === 'BUY';
-      const strategyId = tradeSide === 'REV' || isEtf ? 'fusion-12.28-mutex' : 'stock_4249';
+      const strategyId = resolveFusionSymbolStrategy(targetSym, cfg.preset);
+      if (!strategyId) throw new Error('仅支持沪深个股或场内ETF');
+      if (tradeSide === 'REV' && strategyId === 'stock_4249') throw new Error('个股反T卖开需启用 V3-Bear');
+      const v3 = strategyId === 'v3-bear';
       const triggerPrice = isEtf ? 1.125 : 88.6;
       const vwap = isEtf ? (tradeSide === 'REV' ? 1.131 : 1.12) : 88.15;
       const entryPrice = isEtf
@@ -140,17 +141,26 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
           ? 1.142
           : 1.108
         : 87.3;
-      const stopLossPrice =
-        tradeSide === 'REV'
-          ? triggerPrice * (1 - cfg.revStopLoss)
-          : isEntry
-            ? triggerPrice * (1 + cfg.stopLoss)
-            : entryPrice * (1 + cfg.stopLoss);
+      const stopLossPrice = (isEntry ? triggerPrice : entryPrice) *
+        (tradeSide === 'REV' ? 1 - cfg.revStopLoss : 1 + cfg.stopLoss);
+      const exitReason = isEntry ? null : tradeSide === 'REV'
+        ? v3 ? 'REV_DEEP_REBOUND' : 'REV_T1_NO_NEW_LOW'
+        : 'ACT15_T1_NO_NEW_HIGH';
 
       let ruleSummary: string;
       let invalidation: string;
       let msg: string;
-      if (tradeSide === 'REV' && isEntry) {
+      if (v3) {
+        const title = getFusionSignalTitle({ strategyId, tradeSide, isEntry, v3Source: 'A' },
+          action === 'BUY' ? 'FUSION_BUY' : 'FUSION_SELL');
+        ruleSummary = isEntry
+          ? (tradeSide === 'REV' ? '放量跌破均价线 · 大盘预测变化 -160 亿' : '缩转放站上均价线 · 大盘预测变化 +185 亿')
+          : getFusionExitReasonLabel(exitReason, 'A');
+        invalidation = isEntry
+          ? '硬止损 1.5% · ' + formatFusionPrice(stopLossPrice, targetSym)
+          : '仅演示提醒，不改变持仓';
+        msg = `${SIMULATED_ALERT_PREFIX} V3-Bear · ${title} ${formatFusionPrice(triggerPrice, targetSym)} · ${ruleSummary}`;
+      } else if (tradeSide === 'REV' && isEntry) {
         ruleSummary = '放量砸盘(0.78→1.68x) + 跌破均价线 + 大盘预测斜率 -160亿';
         invalidation = `涨破 ${formatFusionPrice(stopLossPrice, targetSym)}（+2%）防卖飞买回（模拟演练）`;
         msg = `${SIMULATED_ALERT_PREFIX} ETF反T卖开 ${formatFusionPrice(triggerPrice, targetSym)}（防卖飞 ${formatFusionPrice(stopLossPrice, targetSym)}）`;
@@ -173,20 +183,17 @@ export function registerFusionIpcHandlers(ctx: MainIpcContext): void {
         preset: cfg.preset,
         strategyId,
         tradeSide,
-        targetWeight: isEtf ? 0.3 : undefined,
+        v3Source: v3 ? 'A' : undefined,
+        targetWeight: v3 || isEtf ? 0.3 : undefined,
         isEntry,
         triggerPrice,
         vwap,
         etfRoll5: isEntry ? 1.62 : 0.88,
         mktProjJumpYi5: tradeSide === 'REV' ? (isEntry ? -160 : 95) : isEntry ? 185 : -140,
         spreadPct: tradeSide === 'REV' ? -0.32 : isEntry ? 0.48 : -0.35,
-        exitReason: isEntry
-          ? null
-          : tradeSide === 'REV'
-            ? 'REV_T1_NO_NEW_LOW'
-            : 'ACT15_T1_NO_NEW_HIGH',
+        exitReason,
         entryPrice: isEntry ? triggerPrice : entryPrice,
-        unrealizedPct: isEntry ? 0 : 1.49,
+        unrealizedPct: isEntry ? 0 : (tradeSide === 'REV' ? -1 : 1) * (triggerPrice / entryPrice - 1) * 100,
         stopLossPrice,
         limitBlocked: false,
         ruleSummary,

@@ -471,6 +471,7 @@ export function SettingsPanel({
                 savingMonitor={savingMonitor}
                 onApplyMonitorPatch={applyMonitorPatch}
               />
+              {monitorError && <div role="alert" className="modal-error-banner">{monitorError}</div>}
             </>
           )}
 

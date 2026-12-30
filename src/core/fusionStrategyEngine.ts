@@ -1,5 +1,6 @@
-/** 已闭合分钟产生信号，下一分钟起模拟成交。同一 ETF 正反 T 共用一份底仓，无下单接口。 */
+/** 已闭合分钟产生信号，下一分钟起模拟成交。同一标的正反 T 共用一份底仓，无下单接口。 */
 import { dayExtreme, exitSignal, makeProbes, minuteVolume } from './fusionPosition';
+import { V3_BEAR } from './v3Bear';
 import { isAShareStockSymbol, isExchangeFundSymbol } from '../shared/constants';
 import type {
   AlertEventInput,
@@ -16,6 +17,7 @@ import type {
   FusionStrategyPreset,
   FusionSymbolLiveState,
   FusionTradeSide,
+  V3Source,
 } from '../shared/types';
 import {
   DEFAULT_PREDICTION_PRIOR_STRENGTH,
@@ -24,7 +26,7 @@ import {
 } from './energyEngine';
 import { LAST_MINUTE_INDEX, type MarketPhase } from './tradingClock';
 
-/** 固定参数。保留旧预设读写兼容性，实际引擎只允许切换三个开关。 */
+/** 保留原有默认规则。V3-Bear 通过设置显式选择。 */
 export const DEFAULT_FUSION_STRATEGY_CONFIG: FusionStrategyConfig = {
   enabled: true,
   popupWindowEnabled: true,
@@ -136,7 +138,9 @@ export interface FusionMarketContext {
 }
 
 export interface FusionSymbolEvaluationInput {
-  /** 当日正式开盘价。缺失时只跳过低开修复。 */
+  /** 昨日 15:00 原始收盘，与当日行情给出的除权参考前收分别传入。 */
+  readonly previousCloseBar?: { tradeDate: string; price: number } | null;
+  /** 当日正式开盘价。缺失时跳过两类修复。 */
   readonly openPrice?: number | null;
   readonly symbol: string;
   readonly name: string;
@@ -171,12 +175,14 @@ export interface FusionEvaluationBatchResult {
   readonly symbolStates: Record<string, FusionSymbolLiveState>;
 }
 
-/** 按标的类别自动解析适用的做 T 策略（ETF 双 T 互斥 / 个股纯正 T / 其余不适用） */
-export function resolveFusionSymbolStrategy(symbol: string | null | undefined): FusionStrategyId | null {
+/** 旧版按品种分流，V3-Bear 对个股与 ETF 使用相同的双向互斥组合。 */
+export function resolveFusionSymbolStrategy(
+  symbol: string | null | undefined, preset?: FusionStrategyPreset
+): FusionStrategyId | null {
   if (!symbol) return null;
   const normalized = symbol.trim().toUpperCase();
-  if (isExchangeFundSymbol(normalized)) return 'fusion-12.28-mutex';
-  if (isAShareStockSymbol(normalized)) return 'stock_4249';
+  if (isExchangeFundSymbol(normalized)) return preset === 'v3_bear' ? 'v3-bear' : 'fusion-12.28-mutex';
+  if (isAShareStockSymbol(normalized)) return preset === 'v3_bear' ? 'v3-bear' : 'stock_4249';
   return null;
 }
 
@@ -189,13 +195,18 @@ export function isFusionAlertEventType(
 
 /** 获取 Fusion 信号标题（区分正 T 买卖与 ETF 反 T 卖开/买回） */
 export function getFusionSignalTitle(
-  meta: Pick<FusionAlertMeta, 'tradeSide' | 'isEntry' | 'strategyId' | 'gapRecovery'> | null | undefined,
+  meta: Pick<FusionAlertMeta, 'tradeSide' | 'isEntry' | 'strategyId' | 'gapRecovery' | 'v3Source'> | null | undefined,
   eventType: AlertEventType
 ): string {
   if (meta?.tradeSide === 'REV') {
     const isRevOpen =
       typeof meta.isEntry === 'boolean' ? meta.isEntry : eventType === 'FUSION_SELL';
-    return isRevOpen ? 'ETF反T卖开' : 'ETF反T买回';
+    const prefix = meta.strategyId === 'v3-bear' ? '' : 'ETF';
+    return prefix + (isRevOpen ? '反T卖开' : '反T买回');
+  }
+  if (meta?.strategyId === 'v3-bear') {
+    const label = meta.v3Source === 'B' ? '低开修复' : meta.v3Source === 'C' ? '急跌修复' : '普通正T';
+    return label + (eventType === 'FUSION_BUY' ? '买入' : '卖出');
   }
   if (meta?.gapRecovery && meta.strategyId === 'fusion-12.28-mutex') {
     return eventType === 'FUSION_BUY' ? '低开修复买入' : '低开修复卖出';
@@ -207,7 +218,16 @@ export function getFusionSignalTitle(
 }
 
 /** 获取 Fusion 出场原因的简体中文可读标签 */
-export function getFusionExitReasonLabel(reason: FusionExitReason | null | undefined): string {
+export function getFusionExitReasonLabel(reason: FusionExitReason | null | undefined, source?: V3Source): string {
+  if (source === 'A') {
+    switch (reason) {
+      case 'TRAILING_DRAWDOWN': return '高点满30分钟后回落2.5%';
+      case 'REV_DEEP_REBOUND': return '反T·下跌3%后反弹0.8%';
+      case 'STOP_LOSS': return '硬止损(-1.5%)';
+      case 'REV_STOP_LOSS': return '反T防卖飞止损(+1.5%)';
+      case 'ACT15_T1_NO_NEW_HIGH': return '60分钟二冲缩量未破前高';
+    }
+  }
   switch (reason) {
     case 'RETEST_45':
       return '45分钟二冲缩量未破前高';
@@ -257,6 +277,23 @@ function clampNum(raw: unknown, min: number, max: number, fallback: number, digi
 
 /** 根据预设名生成基础策略配置 */
 export function getFusionPresetConfig(preset: FusionStrategyPreset): FusionStrategyConfig {
+  if (preset === 'v3_bear') {
+    const { volume, exit } = V3_BEAR;
+    return {
+      ...DEFAULT_FUSION_STRATEGY_CONFIG, preset,
+      etfExpandTh: 0, revExpandTh: volume.reverse_min,
+      etfShrinkTh: volume.prior_max, revShrinkTh: volume.prior_max,
+      etfSpikeCap: volume.cap, revSpikeCap: volume.cap,
+      etfTurnDelta: volume.min_increase, revTurnDelta: volume.min_increase,
+      stopLoss: -exit.stop_bp / 10000, revStopLoss: -exit.stop_bp / 10000,
+      vwapBuf: exit.vwap_buffer_bp / 10000, revVwapBuf: exit.vwap_buffer_bp / 10000,
+      vwapConfirm: exit.confirmations, revVwapConfirm: exit.confirmations,
+      d1Grace: exit.grace, revD1Grace: exit.grace,
+      maxVwapDist: V3_BEAR.forward.max_distance_bp / 10000,
+      mktFilterTh: V3_BEAR.forward.min_projection_yi, revMktTh: -V3_BEAR.reverse.min_projection_yi,
+      sessionStartBar: 24,
+    };
+  }
   return preset === 'same_freq'
     ? { ...FUSION_SAME_FREQ_CONFIG }
     : { ...DEFAULT_FUSION_STRATEGY_CONFIG };
@@ -269,7 +306,15 @@ export function sanitizeFusionStrategyConfig(
 ): FusionStrategyConfig {
   const src = raw ?? {};
   const preset: FusionStrategyPreset =
-    src.preset === 'same_freq' || src.preset === 'high_avg_ref' ? src.preset : base.preset;
+    src.preset === 'v3_bear' || src.preset === 'same_freq' || src.preset === 'high_avg_ref' ? src.preset : base.preset;
+  if (preset === 'v3_bear') {
+    return {
+      ...getFusionPresetConfig(preset),
+      enabled: typeof src.enabled === 'boolean' ? src.enabled : base.enabled,
+      popupWindowEnabled: typeof src.popupWindowEnabled === 'boolean' ? src.popupWindowEnabled : base.popupWindowEnabled,
+      etfReverseEnabled: typeof src.etfReverseEnabled === 'boolean' ? src.etfReverseEnabled : base.etfReverseEnabled,
+    };
+  }
   const mktFilterMode: FusionMarketFilterMode =
     src.mktFilterMode === 'proj_rising' ||
     src.mktFilterMode === 'not_shrinking_hard' ||
@@ -739,7 +784,7 @@ function gapRecoverySummary({ asset, bar, bars, strategyId }: Frame): string | n
   const { openPrice: open, prevClose: prev } = asset;
   const t = bar.minuteIndex;
   // 14:59 闭合的分钟线仍可发信号，15:00 闭合后当天已无下一根可成交分钟线。
-  if (strategyId !== 'fusion-12.28-mutex' || t < 2 || t >= LAST_MINUTE_INDEX ||
+  if ((strategyId !== 'fusion-12.28-mutex' && strategyId !== 'v3-bear') || t < 2 || t >= LAST_MINUTE_INDEX ||
       !open || !prev || !Number.isFinite(open) || !Number.isFinite(prev) || open <= 0 || prev <= 0) return null;
   const gap = 1 - open / prev;
   // 取 [1%, 2.5%)，容忍二进制浮点在边界上的舍入误差。
@@ -766,23 +811,64 @@ function gapRecoverySummary({ asset, bar, bars, strategyId }: Frame): string | n
   return null;
 }
 
+/** F37236。只记首次触及，错过首次修复不追买。窗口的 3+3 比较用成交份额。 */
+function plungeRecoverySummary({ asset, bar, bars, strategyId }: Frame): string | null {
+  const { openPrice: open, prevClose: prev } = asset;
+  const t = bar.minuteIndex;
+  if (strategyId !== 'v3-bear' || t < 5 || t > 22 || !open || !prev ||
+      !Number.isFinite(open) || !Number.isFinite(prev) || prev <= 0 || open < prev) return null;
+  let low = open;
+  let hit: number | null = null;
+  const volumes: number[] = [];
+  for (let k = 0; k <= t; k++) {
+    const price = bars.get(k)?.price;
+    const volume = minuteVolume(bars, k);
+    if (!price || price <= 0 || !Number.isFinite(price) || !Number.isFinite(volume) || volume < 0) return null;
+    volumes.push(volume);
+    low = Math.min(low, price);
+    if (hit === null && k < 18 && volume > 0 && price <= open * 0.99375 + 1e-12) hit = k;
+    if (hit === null || k < 5 || volume === 0 || price >= open || price < low * 1.002 - 1e-12) continue;
+    if (k > hit + 5) return null;
+    const earlier = volumes[k - 5] + volumes[k - 4] + volumes[k - 3];
+    const recent = volumes[k - 2] + volumes[k - 1] + volumes[k];
+    if (recent > earlier && earlier > 0) {
+      return k === t ? 'F37236 急跌修复 · 从低点反弹' + ((price / low - 1) * 100).toFixed(2) +
+        '% · 近3分钟成交量高于前3分钟' : null;
+    }
+  }
+  return null;
+}
+
 function entrySummary(f: Frame, rev: boolean): string | null {
   const { bar, bars, ratios, vwap, market, strategyId } = f;
   const { price, minuteIndex: t } = bar;
   const sign = rev ? -1 : 1;
   const jump = market.mktProjJumpYi5;
-  if (t < 14 || t >= 210 || jump === null || !(sign * jump >= 0)) return null;
+  const v3 = strategyId === 'v3-bear';
+  const rules = rev ? V3_BEAR.reverse : V3_BEAR.forward;
+  const volume = V3_BEAR.volume;
+  const first = v3 ? (rev ? 29 : 24) : 14;
+  const last = v3 && rev ? 179 : 209;
+  if (t < first || t > last || jump === null || !Number.isFinite(jump) ||
+      sign * jump < (v3 ? rules.min_projection_yi : 0)) return null;
   if (rev ? market.revRl2BullBlocked : market.rl2Blocked) return null;
   const ratio = ratios.get(t);
   const old = ratios.get(t - 5);
   const prev = bars.get(t - 5);
+  const lower = v3 ? (rev ? volume.reverse_min : 0) : 1.35;
   if (ratio === undefined || old === undefined || !prev || !(prev.price > 0) ||
-      ratio < 1.35 || ratio > 3.5 || ratio - old < 0.25) return null;
+      ratio < lower || ratio > (v3 ? volume.cap : 3.5) || ratio - old < (v3 ? volume.min_increase : 0.25)) return null;
   if (!(vwap > 0 && price > 0 && sign * (price - vwap) > 0 &&
       sign * (price - prev.price) > 0 && sign * (price - vwap * (1 + sign * 0.015)) <= 0)) return null;
+  if (v3) {
+    const distance = sign * (price / vwap - 1) * 10000;
+    const momentum = sign * (price / prev.price - 1) * 10000;
+    if (distance < rules.min_distance_bp || distance > rules.max_distance_bp ||
+        momentum < rules.min_momentum_bp) return null;
+  }
   let min = Infinity;
   for (let k = t - 10; k < t; k++) min = Math.min(min, ratios.get(k) ?? Infinity);
-  if (min > 0.95) return null;
+  if (min > (v3 ? volume.prior_max : 0.95)) return null;
   if (strategyId === 'stock_4249') {
     const prices = [1, 2, 3].map((n) => bars.get(t - n)?.price ?? NaN);
     if (!prices.every((p) => p > 0) || Math.min(...prices) > vwap * 1.002) return null;
@@ -791,8 +877,11 @@ function entrySummary(f: Frame, rev: boolean): string | null {
     ' · 量比 ' + min.toFixed(2) + '→' + ratio.toFixed(2) + ' · 大盘预测变化 ' + jump.toFixed(2) + '亿';
 }
 
-function tradable(f: Frame, buy: boolean): boolean {
+function tradable(f: Frame, buy: boolean, source?: V3Source): boolean {
   const { bar, bars, asset } = f;
+  // 对齐五年研究的收盘集合竞价。保留 15:00 撮合，未成交退出信号顺延。
+  if (source && (bar.minuteIndex === 237 || bar.minuteIndex === 238) &&
+      (f.date >= '2026-07-06' || isAShareStockSymbol(asset.symbol))) return false;
   const volume = minuteVolume(bars, bar.minuteIndex);
   if (!Number.isFinite(volume) || volume <= 0 || !Number.isFinite(bar.price) || bar.price <= 0) return false;
   const { limitUp, limitDown } = computeAshareLimitPrices(asset.symbol, asset.prevClose);
@@ -800,8 +889,22 @@ function tradable(f: Frame, buy: boolean): boolean {
   return buy ? bar.price < limitUp - 1e-6 : bar.price > limitDown + 1e-6;
 }
 
-function settle(row: FusionPositionRow, date: string): void {
+function settle(row: FusionPositionRow, date: string, asset: FusionSymbolEvaluationInput): void {
   if (row.settlementDate === date) return;
+  // V3 回测用复权价。仅在上一持仓日收盘和当前参考前收均可核对时统一价格单位。
+  const prior = asset.previousCloseBar;
+  const refClose = asset.prevClose;
+  if (row.status === 'OPEN' && row.tracking?.v3Source && row.entryDate !== date &&
+      prior && prior.tradeDate === row.settlementDate && prior.tradeDate < date &&
+      Number.isFinite(prior.price) && prior.price > 0 && refClose && Number.isFinite(refClose) &&
+      refClose > 0 && refClose !== prior.price) {
+    const factor = refClose / prior.price;
+    for (const key of ['entryPrice', 'entryDayMaxPrice', 'entryDayMinPrice', 'refHigh', 'refLow'] as const) {
+      if (row[key] !== null) row[key] *= factor;
+    }
+    if (row.tracking.peak) row.tracking.peak *= factor;
+    if (row.tracking.entryVwap) row.tracking.entryVwap *= factor;
+  }
   row.availShares += row.frozenShares;
   row.frozenShares = 0;
   row.settlementDate = date;
@@ -819,12 +922,13 @@ function settle(row: FusionPositionRow, date: string): void {
   row.aboveVwapCount = row.belowVwapCount = 0;
   const rev = row.side === 'REV';
   const ref = (rev ? row.entryDayMinPrice : row.entryDayMaxPrice) ?? row.entryPrice!;
-  state.probes = makeProbes(rev, ref, null);
+  state.probes = makeProbes(rev, ref, null, state.v3Source);
 }
 
 function stopPrice(row: FusionPositionRow): number | null {
+  const stop = row.tracking?.v3Source === 'A' ? V3_BEAR.exit.stop_bp / 10000 : 0.02;
   return row.entryPrice === null ? null : roundHalfUp(
-    row.entryPrice * (row.side === 'REV' ? 1.02 : 0.98), isExchangeFundSymbol(row.symbol) ? 3 : 2
+    row.entryPrice * (row.side === 'REV' ? 1 + stop : 1 - stop), isExchangeFundSymbol(row.symbol) ? 3 : 2
   );
 }
 
@@ -833,13 +937,16 @@ function returnPct(row: FusionPositionRow, price: number | null): number | null 
 }
 
 function fixedConfig(config: Partial<FusionStrategyConfig>): FusionStrategyConfig {
-  const { enabled, popupWindowEnabled, etfReverseEnabled } = sanitizeFusionStrategyConfig(config);
+  const clean = sanitizeFusionStrategyConfig(config);
+  if (clean.preset === 'v3_bear') return clean;
+  const { enabled, popupWindowEnabled, etfReverseEnabled } = clean;
   return { ...DEFAULT_FUSION_STRATEGY_CONFIG, enabled, popupWindowEnabled, etfReverseEnabled };
 }
 
 function openRow(
   symbol: string, name: string, date: string, minute: number, price: number,
-  side: FusionTradeSide, now: number, bars?: ReadonlyMap<number, FusionBarPoint>
+  side: FusionTradeSide, now: number, bars?: ReadonlyMap<number, FusionBarPoint>,
+  v3Source?: V3Source, entryVwap?: number | null
 ): FusionPositionRow {
   const rev = side === 'REV';
   const prior = bars?.get(minute - 1);
@@ -855,7 +962,10 @@ function openRow(
     refHigh: rev ? null : reference, refLow: rev ? reference : null,
     seenAboveVwap: !rev && seen, seenBelowVwap: rev && seen,
     entriesTodayDate: date, entriesTodayCount: rev ? 0 : 1, revEntriesTodayCount: rev ? 1 : 0,
-    tracking: { peak: price, peakAt: minute, probes: makeProbes(rev, reference, price) },
+    tracking: {
+      peak: price, peakAt: minute, probes: makeProbes(rev, reference, price, v3Source),
+      ...(v3Source && { v3Source, entryVwap: entryVwap && entryVwap > 0 ? entryVwap : null }),
+    },
   };
 }
 
@@ -912,7 +1022,8 @@ export class FusionStrategyEngine {
     for (const source of rows) {
       const row = structuredClone(source);
       row.symbol = row.symbol.trim().toUpperCase();
-      if (row.side === 'REV' && !isExchangeFundSymbol(row.symbol)) continue;
+      if (row.side === 'REV' && !isExchangeFundSymbol(row.symbol) &&
+          !(isAShareStockSymbol(row.symbol) && (row.status === 'CLOSED' || row.tracking?.v3Source))) continue;
       if (row.status === 'OPEN' && !row.tracking) {
         // 旧版只有 60 分钟窗口，保留其进度。45 分钟窗口从升级时开始独立观察。
         const rev = row.side === 'REV';
@@ -964,7 +1075,7 @@ export class FusionStrategyEngine {
       row.lastEvalDate = old.lastEvalDate;
       row.lastEvalMinuteIndex = old.lastEvalMinuteIndex;
       // 弹窗“忽略”表示实际未开仓。手动确认平仓仍须执行 T+1。
-      if (old.status === 'OPEN' && !discardEntry && isExchangeFundSymbol(sym)) {
+      if (old.status === 'OPEN' && !discardEntry && (isExchangeFundSymbol(sym) || old.tracking?.v3Source)) {
         const date = this.hydratedTradeDate ?? old.settlementDate;
         const frozen = old.side === 'REV' || old.entryDate === date;
         row.settlementDate = date;
@@ -982,26 +1093,29 @@ export class FusionStrategyEngine {
 
   recordManualEntry(params: {
     symbol: string; name: string; tradeDate: string; minuteIndex: number | null;
-    price: number; side?: FusionTradeSide; nowMs: number;
+    price: number; side?: FusionTradeSide; nowMs: number; entryVwap?: number | null;
   }): FusionPositionRow {
     const symbol = params.symbol.trim().toUpperCase();
-    const side = isExchangeFundSymbol(symbol) && params.side === 'REV' ? 'REV' : 'FWD';
+    const v3 = resolveFusionSymbolStrategy(symbol, this.config.preset) === 'v3-bear';
+    const side = params.side === 'REV' ? 'REV' : 'FWD';
     const key = positionKey(symbol, side);
     const existing = this.positions.get(key);
-    if (isExchangeFundSymbol(symbol)) {
+    const book = [...this.positions.values()].filter((item) => item.symbol === symbol);
+    if (v3 || isExchangeFundSymbol(symbol) || book.some(r =>
+      r.side === 'REV' || r.tracking?.v3Source || r.tracking?.order?.v3Source || r.availShares < 1)) {
       if (existing?.status === 'OPEN') {
         // 纠价不重置跨日计时、交收进度或已产生的平仓指令。
         existing.entryPrice = params.price;
         existing.updatedAt = params.nowMs;
         return structuredClone(existing);
       }
-      const book = [...this.positions.values()].filter((item) => item.symbol === symbol);
       const blocked = entryRestriction(book, side, params.tradeDate);
       if (blocked) throw new Error(blocked);
-      if (side === 'REV' && !this.config.etfReverseEnabled) throw new Error('ETF反T卖开已关闭');
+      if (side === 'REV' && !this.config.etfReverseEnabled) throw new Error('反T卖开已关闭');
     }
+    if (side === 'REV' && !isExchangeFundSymbol(symbol) && !v3) throw new Error('个股反T卖开需启用 V3-Bear');
     const row = openRow(symbol, params.name, params.tradeDate, params.minuteIndex ?? 0,
-      params.price, side, params.nowMs);
+      params.price, side, params.nowMs, undefined, v3 ? 'A' : undefined, params.entryVwap);
     this.positions.set(key, row);
     this.lastSignal.set(key, { action: side === 'REV' ? 'SELL' : 'BUY', reason: '手动登记' });
     return structuredClone(row);
@@ -1018,10 +1132,13 @@ export class FusionStrategyEngine {
     const ruleKey = ['FUSION', key, isEntry ? 'OPEN' : 'CLOSE', row.entryDate, row.entryMinuteIndex].join(':');
     if (this.triggeredRuleKeys.has(ruleKey)) return;
     this.triggeredRuleKeys.add(ruleKey);
+    const v3Source = row.tracking?.v3Source;
+    const preset = v3Source ? 'v3_bear' : 'high_avg_ref';
+    const strategyId = resolveFusionSymbolStrategy(symbol, preset) ?? f.strategyId;
     const meta: FusionAlertMeta = {
-      gapRecovery: row.tracking?.gapRecovery ? true : undefined,
-      action: buy ? 'BUY' : 'SELL', preset: this.config.preset, strategyId: f.strategyId,
-      tradeSide: side, isEntry, targetWeight: f.strategyId === 'fusion-12.28-mutex' ? 0.3 : undefined,
+      v3Source, gapRecovery: row.tracking?.gapRecovery || v3Source === 'B' ? true : undefined,
+      action: buy ? 'BUY' : 'SELL', preset, strategyId,
+      tradeSide: side, isEntry, targetWeight: strategyId === 'stock_4249' ? undefined : 0.3,
       signalDate: signal.date, signalMinuteIndex: signal.minute,
       triggerPrice: f.bar.price, vwap: Number.isFinite(f.vwap) ? f.vwap : null,
       etfRoll5: f.ratios.get(f.bar.minuteIndex) ?? null,
@@ -1035,7 +1152,7 @@ export class FusionStrategyEngine {
     events.push({
       symbol, name, tradeDate: f.date, minuteIndex: f.bar.minuteIndex, eventType,
       direction: null, slope: null, windowMultiple: null, cumRatio: null, ruleKey, fusionMeta: meta,
-      message: getFusionSignalTitle(meta, eventType) + ' · 模拟成交 ' +
+      message: (v3Source ? 'V3-Bear · ' : '') + getFusionSignalTitle(meta, eventType) + ' · 模拟成交 ' +
         formatFusionPrice(f.bar.price, symbol) + ' · ' + summary,
       createdAt: f.now,
     });
@@ -1054,9 +1171,9 @@ export class FusionStrategyEngine {
       const order = state.order;
       delete state.order;
       if (enabled && order.date === date && t === order.minute + 1 &&
-          !entryRestriction(book, side, date) && tradable(f, !rev)) {
-        Object.assign(row, openRow(symbol, asset.name, date, t, bar.price, side, now, bars));
-        if (order.gapRecovery && !rev && f.strategyId === 'fusion-12.28-mutex') {
+          !entryRestriction(book, side, date) && tradable(f, !rev, order.v3Source)) {
+        Object.assign(row, openRow(symbol, asset.name, date, t, bar.price, side, now, bars, order.v3Source, f.vwap));
+        if (order.gapRecovery && !rev && !order.v3Source) {
           row.tracking!.gapRecovery = {
             entryVwap: Number.isFinite(f.vwap) && f.vwap > 0 ? f.vwap : null,
           };
@@ -1068,12 +1185,15 @@ export class FusionStrategyEngine {
     if (row.status === 'OPEN') {
       if (state.shrinkExit && (t > 235 || state.shrinkExit.date !== date)) delete state.shrinkExit;
       const reason = state.shrinkExit ? 'SHRINK_BREAKOUT' : row.pendingExitReason;
-      if (reason && (rev || row.availShares >= 1) && tradable(f, rev)) {
+      if (reason && (rev || row.availShares >= 1) && tradable(f, rev, state.v3Source)) {
         const signal = state.shrinkExit ?? state.exit ??
           { date: row.lastEvalDate ?? date, minute: row.lastEvalMinuteIndex ?? t };
         const delay = state.gapRecovery?.confirmationsRequired === 15 && reason === 'ACT15_T2_VWAP_BREAK';
+        const label = delay ? '均价线下方0.2%连续15分钟（D）' : getFusionExitReasonLabel(reason, state.v3Source);
+        const confirmed = state.v3Source && state.vwapThreshold &&
+          (reason === 'ACT15_T2_VWAP_BREAK' || reason === 'REV_RECLAIM_VWAP');
         this.notify(f, row, signal, reason,
-          delay ? '均价线下方0.2%连续15分钟（D）' : getFusionExitReasonLabel(reason), events);
+          confirmed ? label + ' · 连续' + state.vwapThreshold + '分钟' : label, events);
         row.availShares -= rev ? 0 : 1;
         row.frozenShares += rev ? 1 : 0;
         row.status = 'CLOSED';
@@ -1098,14 +1218,22 @@ export class FusionStrategyEngine {
     const t = bar.minuteIndex;
     const { symbol, side } = row;
     const rev = side === 'REV';
-    if ((rev && !this.config.etfReverseEnabled) || entryRestriction(book, side, date)) return;
-    const gap = rev ? null : gapRecoverySummary(f);
-    const summary = gap ?? entrySummary(f, rev);
+    if ((rev && (!this.config.etfReverseEnabled || f.strategyId === 'stock_4249')) ||
+        entryRestriction(book, side, date)) return;
+    const v3 = f.strategyId === 'v3-bear';
+    const gap = rev && !v3 ? null : gapRecoverySummary(f);
+    const plunge = v3 && !gap ? plungeRecoverySummary(f) : null;
+    // 修复覆盖同分钟的普通信号。即使正向名额已用也不回退到反向。
+    if (rev && (gap || plunge)) return;
+    const summary = gap ?? plunge ?? entrySummary(f, rev);
     if (!summary) return;
     const oldKey = 'FUSION:' + symbol + (rev ? ':REV_SELL:' : ':BUY:') + date + ':E1';
     if (this.triggeredRuleKeys.has(oldKey) ||
       this.triggeredRuleKeys.has('FUSION:' + positionKey(symbol, side) + ':OPEN:' + date + ':' + (t + 1))) return;
-    (row.tracking ??= {}).order = { date, minute: t, summary, gapRecovery: gap ? true : undefined };
+    (row.tracking ??= {}).order = {
+      date, minute: t, summary, gapRecovery: gap ? true : undefined,
+      v3Source: v3 ? (gap ? 'B' : plunge ? 'C' : 'A') : undefined,
+    };
   }
 
   private view(
@@ -1115,10 +1243,14 @@ export class FusionStrategyEngine {
     const rev = row.side === 'REV';
     const signal = this.lastSignal.get(positionKey(row.symbol, row.side));
     const inPosition = row.status === 'OPEN';
+    const v3Source = row.tracking?.v3Source ?? row.tracking?.order?.v3Source;
+    if (inPosition || row.tracking?.order) {
+      strategyId = resolveFusionSymbolStrategy(row.symbol, v3Source ? 'v3_bear' : 'high_avg_ref');
+    }
     const today = row.entriesTodayDate === date;
     const pending = row.tracking?.shrinkExit ? 'SHRINK_BREAKOUT' : row.pendingExitReason;
     const enabled = !!strategyId && this.config.enabled && asset.enabled &&
-      (!rev || this.config.etfReverseEnabled || inPosition);
+      (!rev || (strategyId !== 'stock_4249' && this.config.etfReverseEnabled) || inPosition);
     const used = today && (rev ? row.revEntriesTodayCount : row.entriesTodayCount) > 0;
     let statusHint = rev ? '监控反T卖开' : '监控正T买入';
     if (!strategyId) statusHint = '仅适用个股/ETF';
@@ -1129,7 +1261,7 @@ export class FusionStrategyEngine {
     else if (row.availShares < 1) statusHint = 'T+1冻结';
     else if (used) statusHint = '本方向今日已开仓';
     return {
-      gapRecovery: !!(row.tracking?.gapRecovery || row.tracking?.order?.gapRecovery),
+      v3Source, gapRecovery: !!(v3Source === 'B' || row.tracking?.gapRecovery || row.tracking?.order?.gapRecovery),
       enabled, strategyId, inPosition, positionSide: inPosition ? row.side : null,
       availShares: row.availShares, frozenShares: row.frozenShares, entryDate: row.entryDate,
       entryPrice: row.entryPrice, holdTradingDays: row.holdTradingDays,
@@ -1156,8 +1288,11 @@ export class FusionStrategyEngine {
 
     for (const asset of input.symbols) {
       const symbol = asset.symbol.trim().toUpperCase();
-      const strategyId = resolveFusionSymbolStrategy(symbol);
-      const sides: FusionTradeSide[] = strategyId === 'fusion-12.28-mutex' ? ['FWD', 'REV'] : ['FWD'];
+      const strategyId = resolveFusionSymbolStrategy(symbol, this.config.preset);
+      // 切换到旧版后也要完成个股 V3 反 T 的回补和交收。
+      const dual = strategyId === 'fusion-12.28-mutex' || strategyId === 'v3-bear' ||
+        this.positions.has(positionKey(symbol, 'REV'));
+      const sides: FusionTradeSide[] = dual ? ['FWD', 'REV'] : ['FWD'];
       const bySide: Partial<Record<FusionTradeSide, FusionSymbolLiveState>> = {};
       const latest = asset.todayBars.at(-1);
       const ratios = computeEtfRoll5Series(asset.todayBars);
@@ -1179,7 +1314,7 @@ export class FusionStrategyEngine {
       if (canEvaluate && date && strategyId && latest && latest.minuteIndex >= 0 && latest.minuteIndex < 240 &&
           book.every((r) => !r.lastEvalDate || r.lastEvalDate <= date)) {
         const lastMinute = (r: FusionPositionRow) => r.lastEvalDate === date ? r.lastEvalMinuteIndex ?? -1 : -1;
-        for (const row of book) settle(row, date);
+        for (const row of book) settle(row, date, asset);
         // 同分钟先完成交收和两侧的在途成交，再检查新信号。隔夜正T卖出后
         // 可以用剩下的一份底仓，反T隔夜回补后则必须等次日解冻。
         const from = Math.min(...book.map((r) =>
@@ -1221,9 +1356,9 @@ export class FusionStrategyEngine {
           ? { ...row, tracking: undefined, availShares: row.availShares + row.frozenShares, frozenShares: 0 }
           : row;
         const view = this.view(displayRow, asset, date, strategyId, Number.isFinite(vwap) ? vwap : null, ratio);
-        if (strategyId === 'fusion-12.28-mutex' && !view.inPosition) {
+        if (dual && !view.inPosition) {
           const block = entryRestriction(book, side, date);
-          view.entryBlocked = !!block || (side === 'REV' && !this.config.etfReverseEnabled);
+          view.entryBlocked = !!block || (side === 'REV' && (!this.config.etfReverseEnabled || strategyId === 'stock_4249'));
           if (view.enabled && block && !displayRow.tracking?.order) view.statusHint = block;
           if (frozen) {
             view.availShares = 0;

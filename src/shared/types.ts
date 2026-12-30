@@ -26,10 +26,13 @@ export type ThresholdAlertRuleType =
 export type AlertEventType = 'VOLUME_SLOPE' | ThresholdAlertRuleType | 'FUSION_BUY' | 'FUSION_SELL';
 
 /** Fusion 做 T 策略预设版本 */
-export type FusionStrategyPreset = 'high_avg_ref' | 'same_freq';
+export type FusionStrategyPreset = 'high_avg_ref' | 'same_freq' | 'v3_bear';
 
-/** 前两个为当前策略，后两个用于读取历史告警。 */
-export type FusionStrategyId = 'fusion-12.28-mutex' | 'stock_4249' | 'fusion-12.28' | 'etf_dual_t_mutex' | 'fusion_high_avg_ref';
+/** 包括历史告警的策略标识。 */
+export type FusionStrategyId = 'v3-bear' | 'fusion-12.28-mutex' | 'stock_4249' | 'fusion-12.28' | 'etf_dual_t_mutex' | 'fusion_high_avg_ref';
+
+/** V3-Bear 开仓来源。A 普通正反 T、B 低开修复、C 急跌修复。 */
+export type V3Source = 'A' | 'B' | 'C';
 
 /** 做 T 交易方向（FWD=正T先买后卖，REV=反T先卖后买） */
 export type FusionTradeSide = 'FWD' | 'REV';
@@ -60,7 +63,7 @@ export type FusionExitReason =
   | 'REV_NEXT_DAY_FORCE_T1'
   | 'REV_EOD_FORCE_T0';
 
-/** 兼容旧版配置文件。固定策略仅沿用全局开关、弹窗开关、ETF 反 T 开关。 */
+/** 兼容旧版配置文件。固定策略使用预设选择和三个开关。 */
 export interface FusionStrategyConfig {
   enabled: boolean;
   popupWindowEnabled: boolean;
@@ -124,13 +127,14 @@ export interface FusionStrategyConfig {
 
 /** Fusion 做 T 信号结构化元信息（序列化存入 alert_events.fusion_meta_json） */
 export interface FusionAlertMeta {
-  /** 仅 ETF 低开修复 #15470 的开仓与对应平仓为 true。 */
+  v3Source?: V3Source;
+  /** 低开修复 #15470 的开仓与对应平仓为 true。 */
   gapRecovery?: boolean;
   action: 'BUY' | 'SELL';
   preset: FusionStrategyPreset;
   /** 触发策略标识（兼容历史未写入该字段的落库记录） */
   strategyId?: FusionStrategyId;
-  /** 交易方向：FWD=正T，REV=ETF反T（缺省视为 FWD） */
+  /** 交易方向：FWD=正T，REV=反T（缺省视为 FWD） */
   tradeSide?: FusionTradeSide;
   /** 是否为开仓信号（正T买入=true，反T卖开=true；平仓=false） */
   isEntry?: boolean;
@@ -169,7 +173,11 @@ export interface FusionRetest {
 
 /** 分方向持久化。峰值时钟按交易分钟计，跨日不包含午休和隔夜。 */
 export interface FusionTracking {
-  order?: FusionSignalTime & { summary: string; gapRecovery?: boolean };
+  order?: FusionSignalTime & { summary: string; gapRecovery?: boolean; v3Source?: V3Source };
+  /** 来源与首次确定的确认数跟随持仓，切换预设、重启和换日均不改变。 */
+  v3Source?: V3Source;
+  entryVwap?: number | null;
+  vwapThreshold?: number;
   /** 和在途订单分开存储，跨日和重启保留首次确定的确认门槛。 */
   gapRecovery?: { entryVwap: number | null; confirmationsRequired?: 5 | 15 };
   exit?: FusionSignalTime;
@@ -231,6 +239,7 @@ export interface FusionPositionRow {
 
 /** 单只自选股实时 Fusion 做 T 状态视图（供 HUD 与自选股列表展示） */
 export interface FusionSymbolLiveState {
+  v3Source?: V3Source;
   gapRecovery?: boolean;
   /** 当前方向受已有仓位、在途委托、T+1 或当日名额限制。已有仓位仍允许纠价。 */
   entryBlocked?: boolean;

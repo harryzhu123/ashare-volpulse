@@ -19,7 +19,7 @@ export function fusionEntryBlockHint(
   side: FusionTradeSide
 ): string {
   const leg = fusionSideState(state, side);
-  if (!state || leg?.inPosition || state.strategyId === 'stock_4249') return '';
+  if (!state || leg?.inPosition || (state.strategyId === 'stock_4249' && !state.bySide?.REV)) return '';
   if (leg?.entryBlocked) return leg.statusHint || '暂不可开仓';
   if (fusionSideState(state, side === 'REV' ? 'FWD' : 'REV')?.inPosition) {
     return '另一方向已有持仓，不能重复开仓';
@@ -33,17 +33,20 @@ export function fusionPositionBadge(
   symbol: string
 ) {
   const rev = side === 'REV';
-  const gap = !rev && state.gapRecovery && state.strategyId === 'fusion-12.28-mutex';
-  const name = rev ? '反T' : gap ? '低开' : '正T';
+  const legacyGap = !rev && state.gapRecovery && state.strategyId === 'fusion-12.28-mutex';
+  const gap = legacyGap || state.v3Source === 'B';
+  const name = rev ? '反T' : gap ? '低开' : state.v3Source === 'C' ? '急跌' : '正T';
   const pnl = state.unrealizedPct == null ? '' : formatSignedPct(state.unrealizedPct, 2);
   const title = [
-    gap && '低开修复正 T #15470 · 卖点 #4249 + D',
+    legacyGap && '低开修复正 T #15470 · 卖点 #4249 + D',
+    state.strategyId === 'v3-bear' && 'V3-Bear',
+    state.v3Source && state.v3Source + (state.v3Source === 'A' ? ' 普通' + name : ' ' + name + '修复'),
     state.statusHint,
     state.entryPrice != null && `开仓 ${state.entryDate ?? ''} ${formatPrice(state.entryPrice, symbol)}`,
     state.stopLossPrice != null && `${rev ? '防卖飞' : '止损'} ${formatPrice(state.stopLossPrice, symbol)}`,
     state.vwap != null && `均价 ${formatPrice(state.vwap, symbol)}`,
     state.etfRoll5 != null && `5m量比 ${state.etfRoll5.toFixed(2)}x`,
-    state.pendingExitReason && getFusionExitReasonLabel(state.pendingExitReason),
+    state.pendingExitReason && getFusionExitReasonLabel(state.pendingExitReason, state.v3Source),
   ].filter(Boolean).join(' · ');
   if (state.pendingExitReason) {
     return { title, tone: 'badge-warn', text: name + (rev ? '待买回' : '待卖出') };
@@ -58,7 +61,7 @@ export function fusionPositionBadge(
   const used = rev ? state.revEntriesToday : state.entriesToday;
   let text = '待机';
   if (!state.enabled) text = '已关闭';
-  else if (gap) return { title, tone: 'badge-warn', text: '低开待买入' };
+  else if (legacyGap || state.v3Source) return { title, tone: 'badge-warn', text: name + (rev ? '待卖开' : '待买入') };
   else if (state.availShares === 0 && (state.frozenShares || state.strategyId === 'stock_4249')) text = '已冻结';
   else if (used) text = '今日已开';
   else if (state.entryBlocked) text = '暂不可开';
@@ -78,15 +81,19 @@ export function fusionAction(meta: FusionAlertMeta | null | undefined, type: 'FU
   const side = meta?.tradeSide ?? 'FWD';
   const isRev = side === 'REV';
   const isEntry = meta?.isEntry ?? (isRev ? !isBuy : isBuy);
-  const title = getFusionSignalTitle(meta, type);
-  const gap = !isRev && meta?.gapRecovery === true && meta.strategyId === 'fusion-12.28-mutex';
-  const label = gap ? '修复' : `${isRev ? '反' : '正'}${isEntry ? '开' : '平'}`;
+  const bear = meta?.strategyId === 'v3-bear';
+  const title = (bear ? 'V3-Bear · ' : '') + getFusionSignalTitle(meta, type);
+  const gap = !isRev && (bear
+    ? meta.v3Source === 'B'
+    : meta?.gapRecovery === true && meta.strategyId === 'fusion-12.28-mutex');
+  const sharpDrop = !isRev && bear && meta.v3Source === 'C';
+  const label = sharpDrop ? '急跌' : gap ? '修复' : `${isRev ? '反' : '正'}${isEntry ? '开' : '平'}`;
   const short = `${isBuy ? 'B' : 'S'}·${label}`;
   const simulatedFill = !meta?.limitBlocked && (
-    meta?.strategyId === 'fusion-12.28-mutex' || meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249'
+    bear || meta?.strategyId === 'fusion-12.28-mutex' || meta?.strategyId === 'fusion-12.28' || meta?.strategyId === 'stock_4249'
   );
   const weight = meta?.targetWeight == null ? '' : `目标 ${Math.round(meta.targetWeight * 100)}%`;
-  return { isBuy, isRev, isEntry, gap, title, side, short, simulatedFill, weight };
+  return { isBuy, isRev, isEntry, gap, sharpDrop, title, side, short, simulatedFill, weight };
 }
 
 export function fusionTimeline(meta: FusionAlertMeta, event: Pick<AlertEventRow, 'minuteIndex' | 'tradeDate'>) {
@@ -113,7 +120,7 @@ export function fusionChartMarkers(
       price: meta.triggerPrice,
       ...action,
       timeline: prefix + (action.simulatedFill ? fusionTimeline(meta, event) : '历史触发'),
-      reason: meta.exitReason ? getFusionExitReasonLabel(meta.exitReason) : '',
+      reason: meta.exitReason ? getFusionExitReasonLabel(meta.exitReason, meta.v3Source) : '',
     }];
   });
 }

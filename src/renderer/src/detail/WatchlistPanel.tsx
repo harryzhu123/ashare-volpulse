@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_ALERT_CONFIG } from '../../../core/alertEngine';
 import { resolveFusionSymbolStrategy } from '../../../core/fusionStrategyEngine';
 import { fusionEntryBlockHint, fusionPositionBadge, fusionSideState } from '../utils/fusion';
-import { isExchangeFundSymbol, MONITORED_INDEX_SYMBOLS, OPTIONAL_INDEX_SYMBOLS } from '../../../shared/constants';
+import { MONITORED_INDEX_SYMBOLS, OPTIONAL_INDEX_SYMBOLS } from '../../../shared/constants';
 import {
   parseOptionalChangePctAboveInput,
   parseOptionalChangePctBelowInput,
@@ -175,6 +175,7 @@ export function WatchlistPanel({
   const searchReqIdRef = useRef<number>(0);
 
   const existingSymbols = new Set(watchlistRows.map((w) => w.symbol));
+  const preset = globalConfig?.fusionStrategy?.preset ?? market?.fusion?.preset;
 
   const modalOpen = editingDraft !== null || entryDraft !== null;
   // 登记过程中行情仍在更新。开仓状态改变后，不能将旧登记意外变成成本修正（或反之）。
@@ -543,8 +544,8 @@ export function WatchlistPanel({
               const fusionRowEnabled =
                 typeof parsedOv.fusionEnabled === 'boolean' ? parsedOv.fusionEnabled : true;
               const fState = market?.fusion?.symbolStates[row.symbol.toUpperCase()] ?? null;
-              const symStrategy = resolveFusionSymbolStrategy(row.symbol);
-              const isEtfSym = isExchangeFundSymbol(row.symbol);
+              const symStrategy = resolveFusionSymbolStrategy(row.symbol, preset);
+              const dual = symStrategy === 'v3-bear' || symStrategy === 'fusion-12.28-mutex';
               const toneClass = getSignedToneClass(pct);
 
               return (
@@ -579,12 +580,14 @@ export function WatchlistPanel({
                       <span
                         className="scope-tag"
                         title={
-                          isEtfSym
-                            ? 'fusion-12.28 互斥版 · 普通正 T #4249、低开修复 #15470 与反 T #258665 共用底仓，每笔目标权重 30%'
-                            : '个股保留原买入条件，只按正 T #4249 跟踪卖点'
+                          symStrategy === 'v3-bear'
+                            ? 'V3-Bear · 普通正反 T、低开修复与急跌修复共用底仓，每笔目标权重 30%'
+                            : dual
+                              ? 'fusion-12.28 互斥版 · 普通正 T #4249、低开修复 #15470 与反 T #258665 共用底仓，每笔目标权重 30%'
+                              : '个股保留原买入条件，只按正 T #4249 跟踪卖点'
                         }
                       >
-                        {isEtfSym ? 'ETF 互斥 T' : '个股正 T'}
+                        {symStrategy === 'v3-bear' ? 'V3-Bear' : dual ? 'ETF 互斥 T' : '个股正 T'}
                       </span>
                     )}
                   </div>
@@ -593,8 +596,8 @@ export function WatchlistPanel({
                       <label
                         className="inline-check"
                         title={
-                          isEtfSym
-                            ? '同时控制这只 ETF 的正 T 与反 T 监控，反 T 另受全局开关控制'
+                          dual
+                            ? '同时控制该标的的正 T 与反 T 监控，反 T 另受全局开关控制'
                             : '单只个股 Fusion 正 T 实时监控开关'
                         }
                       >
@@ -654,8 +657,9 @@ export function WatchlistPanel({
                       )}
                       {(['FWD', 'REV'] as const).map((side) => {
                         const rev = side === 'REV';
-                        if (rev && !isEtfSym) return null;
                         const leg = fusionSideState(fState, side);
+                        // 切回旧版后仍允许查看在途的个股反 T、纠价和确认平仓。
+                        if (rev && !dual && !leg?.inPosition && !leg?.v3Source) return null;
                         const badge = leg && fusionPositionBadge(leg, side, row.symbol);
                         const blockHint = fusionEntryBlockHint(fState, side);
                         const disabled = !fusionRowEnabled ||
@@ -687,7 +691,7 @@ export function WatchlistPanel({
                             <button
                               type="button"
                               className="btn btn-sm"
-                              disabled={(disabled && !leg?.inPosition) || Boolean(blockHint)}
+                              disabled={((disabled || (rev && !dual)) && !leg?.inPosition) || Boolean(blockHint)}
                               title={blockHint || `登记或修正${entry}价，不自动下单`}
                               onClick={() => {
                                 setModalError(null);
@@ -750,7 +754,12 @@ export function WatchlistPanel({
               <div role="alert" className="modal-error-banner">{draftBlockHint || modalError}</div>
             )}
             <div className="modal-footer">
-              <span className="setting-desc">仅更新本方向的开仓跟踪，不自动下单。</span>
+              <span className="setting-desc">
+                {entryDraft.editingPosition
+                  ? '修改成本后仍按开仓时的策略跟踪。'
+                  : preset === 'v3_bear' ? '手动开仓按 V3-Bear 的普通 T 规则跟踪。' : '仅更新本方向的开仓跟踪。'}
+                不自动下单。
+              </span>
               <button type="button" className="btn" onClick={() => setEntryDraft(null)}>取消</button>
               <button className="btn btn-accent" disabled={savingModal || !!draftBlockHint} type="submit">确认登记</button>
             </div>

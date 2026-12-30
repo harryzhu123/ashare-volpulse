@@ -77,7 +77,7 @@ export function resolveHudAlertPresentation(
     const detail = meta
       ? isEntry
         ? `${formatFusionPrice(meta.triggerPrice, activeAlert.symbol)} · ${isRev ? '防卖飞' : '止损'} ${formatFusionPrice(meta.stopLossPrice, activeAlert.symbol)}`
-        : `${getFusionExitReasonLabel(meta.exitReason)} ${formatFusionPrice(meta.triggerPrice, activeAlert.symbol)}`
+        : `${getFusionExitReasonLabel(meta.exitReason, meta.v3Source)} ${formatFusionPrice(meta.triggerPrice, activeAlert.symbol)}`
       : activeAlert.message;
     return {
       pulseClass: isBuy ? 'pulse-surge' : 'pulse-shrink',
@@ -650,8 +650,11 @@ export function HudContent({
                           const live = market?.fusion?.symbolStates[item.symbol.toUpperCase()];
                           const leg = fusionSideState(live, side);
                           if (!leg) return null;
-                          const existingEtf = leg.inPosition && leg.strategyId === 'fusion-12.28-mutex';
-                          if (!existingEtf && (!leg.enabled || !(leg.inPosition || leg.gapRecovery || leg.pendingExitReason || leg.availShares === 0))) return null;
+                          const existingPosition = leg.inPosition &&
+                            (leg.strategyId === 'fusion-12.28-mutex' || leg.strategyId === 'v3-bear');
+                          const hasStatus = leg.inPosition || leg.gapRecovery || leg.v3Source ||
+                            leg.pendingExitReason || leg.availShares === 0;
+                          if (!existingPosition && !(leg.enabled && hasStatus)) return null;
                           const badge = fusionPositionBadge(leg, side, item.symbol);
                           return (
                             <span key={side} className={`badge badge-compact ${badge.tone}`} title={badge.title}>

@@ -174,6 +174,7 @@ export function EnergyDualChart({
           <span>
             正 / 反为交易方向，开 / 平为开仓与平仓。
             {dataset.fusionMarkers.some((m) => m.gap) && '修复为低开修复正 T。'}
+            {dataset.fusionMarkers.some((m) => m.sharpDrop) && '急跌为急跌修复正 T。'}
             悬停查看信号及模拟成交时间。
           </span>
         </div>

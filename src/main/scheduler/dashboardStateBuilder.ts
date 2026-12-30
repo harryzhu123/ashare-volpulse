@@ -9,6 +9,7 @@ import {
   aggregateMarketTotalSeries,
   aggregateMarketTotalSnapshot,
   computeMarketFusionContext,
+  computeBarVwap,
   createBaselineMeta,
   evaluateEnergy,
   formatBaselineCopy,
@@ -223,6 +224,8 @@ export class DashboardStateBuilder {
     const snap = this.store.latestSnapshots.get(params.symbol.trim().toUpperCase());
     const minuteIndex = snap ? (resolveSnapshotMinute(snap.timestampMs)?.minuteIndex ?? null) : null;
     const next = this.fusionEngine.recordManualEntry({
+      entryVwap: snap?.tradeDate === params.tradeDate
+        ? computeBarVwap(snap.price, snap.turnover, snap.volumeShares) : null,
       symbol: params.symbol,
       name: params.name,
       tradeDate: params.tradeDate,
@@ -524,8 +527,11 @@ export class DashboardStateBuilder {
         cumTurnover: b.cumTurnover,
         barTurnover: b.barTurnover,
       }));
+      const lastClose = symbolState.prevSeries.at(-1);
 
       return {
+        previousCloseBar: lastClose?.minuteIndex === 239 && lastClose.tradeDate === ctx.prevTradeDate
+          ? { tradeDate: lastClose.tradeDate, price: lastClose.price } : null,
         symbol: symbolState.symbol,
         name: symbolState.name,
         enabled: cfgItem ? parseWatchlistFusionEnabled(cfgItem) : true,

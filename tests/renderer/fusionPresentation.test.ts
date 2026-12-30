@@ -46,6 +46,40 @@ function live(side: FusionTradeSide): FusionSymbolLiveState {
   };
 }
 
+describe('V3-Bear 展示', () => {
+  it('区分普通、低开和急跌的成交来源及止损标签，个股反 T 不显示 ETF 前缀', () => {
+    const trades = [event('REV', false, 90), event('FWD', true, 6), event('FWD', false, 30)];
+    trades.forEach((e, i) => {
+      e.symbol = '603986.SH';
+      e.fusionMeta = {
+        ...e.fusionMeta!, strategyId: 'v3-bear', preset: 'v3_bear', v3Source: (['A', 'B', 'C'] as const)[i],
+      };
+    });
+    trades[0].fusionMeta!.exitReason = 'REV_STOP_LOSS';
+    trades[2].fusionMeta!.exitReason = 'STOP_LOSS';
+    const markers = fusionChartMarkers(trades, '603986.SH', trades[0].tradeDate);
+    expect(markers.map(m => m.short)).toEqual(['B·反平', 'B·修复', 'S·急跌']);
+    expect(markers.map(m => m.title)).toEqual([
+      'V3-Bear · 反T买回', 'V3-Bear · 低开修复买入', 'V3-Bear · 急跌修复卖出',
+    ]);
+    expect(markers[0].reason).toContain('+1.5%');
+    expect(markers[1].timeline).toBe('信号 09:36 · 模拟成交 09:37');
+    expect(markers[2].reason).toContain('-2%');
+  });
+
+  it('持仓和在途信号按原来源显示，旧版个股持仓阻止切换后登记反 T', () => {
+    const leg: FusionSymbolLiveState = {
+      ...live('FWD'), strategyId: 'v3-bear', v3Source: 'C',
+    };
+    expect(fusionPositionBadge(leg, 'FWD', '588000.SH').text).toContain('急跌持仓');
+    const wait = { ...leg, inPosition: false, positionSide: null };
+    expect(fusionPositionBadge(wait, 'FWD', '588000.SH').text).toBe('急跌待买入');
+    expect(fusionPositionBadge({ ...leg, v3Source: 'B' }, 'FWD', '588000.SH').title).toContain('V3-Bear · B 低开修复');
+    const legacy: FusionSymbolLiveState = { ...live('FWD'), strategyId: 'stock_4249' };
+    expect(fusionEntryBlockHint({ ...legacy, bySide: { FWD: legacy, REV: wait } }, 'REV')).toContain('已有持仓');
+  });
+});
+
 describe('fusion-12.28 互斥版与历史成交呈现', () => {
   it('低开修复在买卖提醒和分时图保留同一标识，普通正 T 和历史交易仍按原方向呈现', () => {
     const buy = event('FWD', true, 3);

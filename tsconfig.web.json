@@ -22,6 +22,7 @@
     }
   },
   "include": [
+    "docs/588000/strategies.json",
     "src/core/**/*",
     "src/shared/**/*",
     "src/renderer/src/**/*",

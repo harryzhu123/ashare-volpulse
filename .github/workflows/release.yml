@@ -1,36 +1,31 @@
-name: Release (Windows & macOS)
-
+name: Release v0.5.0 (Windows)
+# 只在本次发布分支运行，源码及标签均锁定已验证的 main 提交。
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      platform:
-        description: 构建平台（macOS 仅上传 DMG 到本次运行的 Artifacts）
-        type: choice
-        required: true
-        default: windows
-        options:
-          - windows
-          - macos
+    branches:
+      - release/v0.5.0
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.platform || 'windows' }}-${{ github.ref }}
+  group: release-v0.5.0
   cancel-in-progress: false
+
+env:
+  APP_VERSION: '0.5.0'
+  RELEASE_SHA: 'd7508da232dd51fba19e5f7d9cd163f309b2518c'
 
 jobs:
   build:
-    # 推送版本标签时没有手动输入，只构建 Windows。
-    name: Build (${{ inputs.platform || 'windows' }})
-    runs-on: ${{ inputs.platform == 'macos' && 'macos-latest' || 'windows-latest' }}
-
+    name: Build (windows)
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -41,13 +36,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Sync package version with git tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          npm version "$TAG_VERSION" --no-git-tag-version --allow-same-version
-
       - name: Typecheck
         run: npm run typecheck
 
@@ -55,27 +43,19 @@ jobs:
         run: npm run test
 
       - name: Package Windows
-        if: runner.os == 'Windows'
         run: npm run package:win
-
-      - name: Package macOS
-        if: runner.os == 'macOS'
-        env:
-          # 未配置 Apple 开发者签名证书时禁用自动发现，避免 macOS 打包失败
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npm run package:mac
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ inputs.platform || 'windows' }}
-          path: ${{ runner.os == 'macOS' && 'release/*.dmg' || 'release/*.zip' }}
+          name: release-windows
+          path: release/*.zip
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.platform != 'macos'
+    if: github.repository == 'harryzhu123/ashare-volpulse' && github.ref == 'refs/heads/release/v0.5.0'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -83,7 +63,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -105,7 +86,7 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: |
           node scripts/extract-changelog.mjs \
-            --tag "${GITHUB_REF_NAME}" \
+            --tag "v${APP_VERSION}" \
             --changelog CHANGELOG.md \
             --output release-notes.md \
             --repo "${GITHUB_REPOSITORY}"
@@ -114,6 +95,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: v0.5.0
+          target_commitish: ${{ env.RELEASE_SHA }}
           body_path: release-notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true

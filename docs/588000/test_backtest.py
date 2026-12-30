@@ -8,6 +8,45 @@ from test_fusion_12_28 import DAY, START, fixture, instrument, set_price
 
 
 class VersionTests(unittest.TestCase):
+    def test_v4_inherits_p15_exits_only_for_ordinary(self):
+        rules = bt.exit_rules(bt.STRATEGIES["V4"])
+        self.assertEqual(set(rules), {"A", "B"})
+        a, b = rules["A"], rules["B"]
+        self.assertEqual((a.stop, a.vwap_buffer, a.grace, a.confirmations, a.trend_confirmations),
+                         (.0175, .003, 30, 5, 40))
+        self.assertTrue(np.isinf(a.trail_activation) and np.isinf(a.reverse_drop))
+        self.assertEqual((b.stop, b.trail_activation, b.trend_confirmations), (.02, .005, 5))
+
+    def test_v4_weak_expansion_and_small_positive_distance(self):
+        m = instrument(fixture(side=1), [])
+        fc = m.fc
+        fc.adj_vwap[DAY, 30] = 1.0059
+        fc.etf_roll5[DAY, 25] = .65
+        fc.etf_roll5[DAY, 30] = .95
+        def candidate():
+            return bt.ordinary_signals(m, bt.STRATEGIES["V4"])[START + 30]
+        self.assertEqual(candidate(), 1)
+        fc.etf_roll5[DAY, 30] = .89
+        self.assertEqual(candidate(), 0)
+        fc.etf_roll5[DAY, 30] = .95
+        fc.adj_vwap[DAY, 30] = fc.adj_price[DAY, 30]
+        self.assertEqual(candidate(), 0)
+
+    def test_v4_drops_c_and_retains_b(self):
+        m = instrument(fixture(), [])
+        params = bt.STRATEGIES["V4"]
+        trades, active = bt.replay(m, {START + 5: "C", START + 10: "B"}, params, DAY + 1)
+        row, = trades + active
+        self.assertEqual((row["source"], row["entry_index"]), ("B", START + 11))
+
+    def test_v4_etf10_limit(self):
+        m = instrument(fixture(), [])
+        m.fc.tdx_prev_close[DAY] = 1.005
+        m.fc.raw_price[DAY, :3] = [1.106, .905, 1.]
+        bt.etf10_limits(m)
+        self.assertEqual(m.valid[1][START:START + 3].tolist(), [False, True, True])
+        self.assertEqual(m.valid[-1][START:START + 3].tolist(), [True, False, True])
+
     def test_frozen_versions_and_repair_rules(self):
         for name, candidate, stop, confirmations in [
             ("V3", 24074, .0175, 5),

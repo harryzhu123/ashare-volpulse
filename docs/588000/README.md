@@ -1,8 +1,10 @@
-# 588000 · V3 系列分钟回测
+# 588000 · V3 系列与 V4 分钟回测
 
-[三版本回测入口](backtest.py) · [参数](strategies.json) · [测试](test_backtest.py) · [原始 ABC 组合](../abc-mutex-strategy.md)
+[回测入口](backtest.py) · [参数](strategies.json) · [测试](test_backtest.py) · [原始 ABC 组合](../abc-mutex-strategy.md)
 
-在同一份分钟行情上分别运行三套固定参数。每个版本都使用普通正反 T、低开修复和急跌修复，共用一个 T 仓。牛熊日期仅用于事后评分，运行中不会自动切换参数。
+**[V4（原 P15）](V4.md)** 已加入同一个回测入口。运行 `python docs/588000/backtest.py --version V4 --npz 588000.npz --study`。普通 10% 限幅 ETF 可加 `--asset-type etf10`。V4 保留普通正反 T 与低开修复，取消急跌修复。
+
+下文沿用 V3 系列研究口径。省略 `--version` 时仍运行原来三套固定参数。每个版本都使用普通正反 T、低开修复和急跌修复，共用一个 T 仓。牛熊日期仅用于事后评分，运行中不会自动切换参数。
 
 ## 版本与 588000 复盘值
 

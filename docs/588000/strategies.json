@@ -97,5 +97,31 @@
       "trail_wait": 30,
       "trail_drawdown_bp": 250
     }
+  },
+  "V4": {
+    "id": "P15",
+    "forward": {
+      "max_distance_bp": 75,
+      "min_momentum_bp": 50,
+      "min_projection_yi": 5
+    },
+    "reverse": {
+      "max_distance_bp": 135,
+      "min_momentum_bp": 15,
+      "min_projection_yi": 10
+    },
+    "volume": {
+      "reverse_min": 1.35,
+      "prior_max": 1,
+      "min_increase": 0.25,
+      "cap": 4
+    },
+    "exit": {
+      "vwap_buffer_bp": 30,
+      "grace": 30,
+      "confirmations": 5,
+      "trend_confirmations": 40,
+      "stop_bp": 175
+    }
   }
 }

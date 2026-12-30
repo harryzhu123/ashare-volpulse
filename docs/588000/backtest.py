@@ -1,7 +1,8 @@
-"""用仓库 scripts 的分钟特征、互斥账簿和退出规则回放三个冻结版本。"""
+"""复盘 V3 系列及 V4（冻结的 P15）。不指定版本时兼容原三版输出。"""
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import sys
@@ -17,13 +18,52 @@ import abc_mutex as abc
 engine = abc.fusion
 BARS = engine.BARS
 STRATEGIES = json.loads((HERE / "strategies.json").read_text(encoding="utf-8"))
+DEFAULTS = ("V3", "V3-BULL", "V3-Bear")
 STUDY = ("2021-12-27", "2026-12-25")
 BULL = ("2024-09-24", "2026-06-30")
 LAST = "2025-12-29"
 
 
+def v4_signals(m, params):
+    """直接使用分钟特征。旧信号矩阵会提前剔除小偏离和部分大盘环境。"""
+    fc, v = m.fc, params["volume"]
+    ext = engine.ReverseFeatureExtension(fc)
+    ratio, p, vw = fc.etf_roll5, fc.adj_price, fc.adj_vwap
+    valid = (fc.tradable[:, None] & np.isfinite(ratio) & np.isfinite(ext.r_prev_w)
+             & (ext.min_prior_r <= v["prior_max"]) & (ratio <= v["cap"])
+             & (ratio - ext.r_prev_w >= v["min_increase"])
+             & np.isfinite(fc.p_ret5) & np.isfinite(fc.proj_jump_yi5))
+    result = np.zeros_like(p, dtype=np.int8)
+    bar = np.arange(BARS)[None, :]
+    for side, key, start, end in ((1, "forward", 24, 209), (-1, "reverse", 29, 179)):
+        r = params[key]
+        keep = (valid & (bar >= start) & (bar <= end) & (side * (p - vw) > 0)
+                & (side * (p / vw - 1) * 10000 <= r["max_distance_bp"])
+                & (side * fc.p_ret5 * 10000 >= r["min_momentum_bp"])
+                & (side * fc.proj_jump_yi5 >= r["min_projection_yi"]))
+        if side < 0:
+            keep &= ratio >= v["reverse_min"]
+        result[keep] = side
+    return result.ravel()
+
+
+def etf10_limits(raw):
+    """输入是普通 10% 限幅、三位小数 ETF 时，在集合竞价过滤之前替换限价。"""
+    fc = raw.fc
+    units = np.rint(fc.tdx_prev_close * 1000).astype(np.int64)
+    fc.limit_up = ((units * 11 + 5) // 10) / 1000
+    fc.limit_dn = ((units * 9 + 5) // 10) / 1000
+    px = fc.raw_price
+    live = (fc.tradable[:, None] & (raw.vol.reshape(px.shape) > 0) & np.isfinite(px)
+            & (px > 0) & np.isfinite(fc.adj_price) & (fc.adj_price > 0))
+    raw.valid = {1: (live & (px < fc.limit_up[:, None] - 1e-6)).ravel(),
+                 -1: (live & (px > fc.limit_dn[:, None] + 1e-6)).ravel()}
+
+
 def ordinary_signals(m, params):
     """原组合的交易时段、市场过滤与量比定义不变，套用各版本的普通 T 阈值。"""
+    if params["id"] == "P15":
+        return v4_signals(m, params)
     v = params["volume"]
     cfg = engine.EtfDualTMutexConfig(
         cost_mode=m.cfg.cost_mode, use_prox3=False,
@@ -58,6 +98,11 @@ def exit_rules(params):
     # JSON 中幅度单位统一为基点，成交引擎用小数。
     values = {k.removesuffix("_bp"): v / 10000 if k.endswith("_bp") else v
               for k, v in params["exit"].items()}
+    if params["id"] == "P15":
+        # 仅普通正 T 关闭移动止盈，普通反 T 关闭深跌反弹回补。B 原样保留。
+        return {"A": replace(abc.EXIT_RULES, **values, trail_activation=math.inf,
+                             reverse_drop=math.inf),
+                "B": replace(abc.REPAIR_RULES, confirmations=5, trend_confirmations=5)}
     return {
         "A": replace(abc.EXIT_RULES, **values),
         "B": replace(abc.REPAIR_RULES, confirmations=5, trend_confirmations=5),
@@ -75,6 +120,13 @@ def reset_position(pos, market, day, source):
 def replay(m, sources, params, end):
     """共用一个 Book。end 为不含的日下标，窗口末不强平。"""
     signals = ordinary_signals(m, params)
+    ordinary = m
+    if params["id"] == "P15":
+        sources = {i: tag for i, tag in sources.items() if tag == "B"}
+        # 退出引擎只在新高缩量分支读取 vol，且要求前段量 > 0。
+        # 为普通 T 单独关闭该分支，保留低开修复、入场和撮合的真实成交量。
+        ordinary = copy.copy(m)
+        ordinary.vol = np.zeros_like(m.vol)
     for signal in sources:
         signals[signal] = 1  # 同分钟修复优先，只允许做正 T。
     rules = exit_rules(params)
@@ -110,7 +162,7 @@ def replay(m, sources, params, end):
                     trades.append(dict(row, source=source))
                     book.position = None
                 elif pos.pending is None:
-                    reason = pos.signal(m, t, force_final=False)
+                    reason = pos.signal(ordinary if source == "A" else m, t, force_final=False)
                     if reason is not None:
                         pos.pending = (t, reason)
             # 平仓后本分钟仍可发出下一笔信号。底仓冻结及同向次数由账簿约束。
@@ -190,8 +242,8 @@ def main():
     parser.add_argument("--npz", type=Path, required=True)
     parser.add_argument("--daily", type=Path, help="未在 NPZ 中提供正式开盘价时传入日线 CSV")
     parser.add_argument("--asset-key", default="etf")
-    parser.add_argument("--asset-type", choices=engine.ASSET_TYPES, default="cyb_etf")
-    parser.add_argument("--version", choices=STRATEGIES, help="省略时依次计算全部版本")
+    parser.add_argument("--asset-type", choices=(*engine.ASSET_TYPES, "etf10"), default="cyb_etf")
+    parser.add_argument("--version", choices=STRATEGIES, help="省略时仅计算原 V3 三版。V4 请显式指定")
     parser.add_argument("--study", action="store_true", help="按固定五年窗口回放，输出牛熊和最近一年评分")
     parser.add_argument("--export-csv", type=Path, help="导出指定版本的已平与未平明细")
     parser.add_argument("--json", action="store_true")
@@ -203,7 +255,10 @@ def main():
             path.resolve() for path in (args.npz, args.daily) if path
         }:
             raise ValueError("明细文件不能覆盖输入文件")
-        raw = engine.load_market(args.npz, args.asset_key, args.asset_type)
+        asset = "cyb_etf" if args.asset_type == "etf10" else args.asset_type
+        raw = engine.load_market(args.npz, args.asset_key, asset)
+        if args.asset_type == "etf10":
+            etf10_limits(raw)
         fc = raw.fc
         end = fc.n_days
         if args.study:
@@ -213,7 +268,7 @@ def main():
         opens = abc.load_opens(fc.dates, args.npz, args.asset_key, args.daily)
         m, sources = abc.prepare_market(raw, opens)
         results = []
-        for version in ([args.version] if args.version else STRATEGIES):
+        for version in ([args.version] if args.version else DEFAULTS):
             params = STRATEGIES[version]
             trades, active = replay(m, sources, params, end)
             if args.export_csv:
